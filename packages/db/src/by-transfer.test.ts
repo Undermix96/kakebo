@@ -73,7 +73,7 @@ function confirmed(f: ReturnType<typeof fill>) {
   return f.cycles.getCycle(MONTH);
 }
 
-describe('migration 0004 on a database already in use', () => {
+describe('migrations 0004 and 0005 on a database already in use', () => {
   it('keeps every cycle and gives the same numbers as before', () => {
     const file = path.join(tmp, 'k.db');
     const f = fill(file);
@@ -84,17 +84,23 @@ describe('migration 0004 on a database already in use', () => {
 
     // Bring the file back to how a release with migrations 0000–0003 left it.
     const j = JSON.parse(fs.readFileSync(path.join(defaultMigrationsFolder, 'meta', '_journal.json'), 'utf8'));
-    const m4 = j.entries.find((e: { tag: string }) => e.tag === '0004_by_transfer');
+    // (0005 is rolled back too: both are applied again below, on data in use.)
+    const later = j.entries.filter((e: { idx: number }) => e.idx >= 4);
     f.sqlite.exec('ALTER TABLE cycle_entries DROP COLUMN by_transfer; ALTER TABLE cycle_entries DROP COLUMN paid_on; ALTER TABLE recurring_items DROP COLUMN by_transfer;');
-    f.sqlite.prepare('delete from __drizzle_migrations where created_at = ?').run(m4.when);
+    f.sqlite.exec(
+      ['cycle_entries.debt_id', 'cycle_entries.postponed_debt_id', 'cycle_entries.ignored', 'cycle_transfers.in_balance', 'debts.kind', 'debts.account_id', 'debts.from_month', 'debts.by_transfer', 'debts.source_month', 'debts.source_entry_id']
+        .map((c) => `ALTER TABLE ${c.split('.')[0]} DROP COLUMN ${c.split('.')[1]};`)
+        .join(' '),
+    );
+    for (const m of later) f.sqlite.prepare('delete from __drizzle_migrations where created_at = ?').run(m.when);
     const columns = (s: typeof f.sqlite, t: string) => (s.prepare(`pragma table_info(${t})`).all() as { name: string }[]).map((c) => c.name).sort();
     // Same shape as a brand new database at 0003.
     const old = path.join(tmp, 'm3');
     fs.cpSync(defaultMigrationsFolder, old, { recursive: true });
-    fs.rmSync(path.join(old, '0004_by_transfer.sql'));
+    for (const m of later) fs.rmSync(path.join(old, `${m.tag}.sql`));
     fs.writeFileSync(path.join(old, 'meta', '_journal.json'), JSON.stringify({ ...j, entries: j.entries.filter((e: { idx: number }) => e.idx < 4) }));
     const fresh3 = openDatabase({ file: ':memory:', migrationsFolder: old }).sqlite;
-    for (const t of ['cycle_entries', 'recurring_items']) expect(columns(f.sqlite, t)).toEqual(columns(fresh3, t));
+    for (const t of ['cycle_entries', 'recurring_items', 'cycle_transfers', 'debts']) expect(columns(f.sqlite, t)).toEqual(columns(fresh3, t));
     f.sqlite.close();
 
     // The new release starts on it: snapshot first, then the migration, by itself.

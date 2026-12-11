@@ -6,7 +6,7 @@ import { DEFAULT_END_DAY, entryDay, occursInMonth } from './cycle.ts';
 import type { CatalogItem } from './catalog.ts';
 import type { CalendarEvent, CycleRecord, Debt } from './cycle-record.ts';
 import type { Id } from './types.ts';
-import { isoDate, positiveCents } from './schemas.ts';
+import { id, isoDate, positiveCents, yearMonth } from './schemas.ts';
 
 /**
  * Calendar dates (birthdays, anniversaries, holidays) and debts: reminders only,
@@ -53,6 +53,10 @@ const debtFields = z.object({
   amountCents: positiveCents.refine((v) => v > 0, 'importo mancante'),
   paidOn: isoDate.nullish(),
   note: z.string().trim().max(500).nullish(),
+  kind: z.enum(['debt', 'planned']).optional(),
+  accountId: id.nullish(),
+  fromMonth: yearMonth.nullish(),
+  byTransfer: z.boolean().optional(),
 });
 export const debtCreateSchema = debtFields;
 export type DebtCreate = z.input<typeof debtCreateSchema>;
@@ -206,7 +210,13 @@ export function monthCalendar(ym: YearMonth, src: CalendarSources): CalendarItem
   }
 
   for (const d of src.debts) {
-    if (d.paidOn || monthOf(d.date) !== ym) continue;
+    if (d.paidOn) continue;
+    // A sporadic expense to plan shows "in the month" it is meant for; a debt on its day.
+    if (d.kind === 'planned' && d.fromMonth) {
+      if (d.fromMonth === ym) out.push({ key: `debt:${d.id}`, type: 'debt', name: d.description, date: null, amountCents: d.amountCents, refId: d.id });
+      continue;
+    }
+    if (monthOf(d.date) !== ym) continue;
     out.push({ key: `debt:${d.id}`, type: 'debt', name: d.description, date: d.date, amountCents: d.amountCents, refId: d.id });
   }
 

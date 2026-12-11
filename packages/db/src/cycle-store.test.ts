@@ -121,7 +121,8 @@ describe('CycleStore', () => {
 
     const reopened = cycles.reopen(MONTH, BY);
     expect(reopened.status).toBe('draft');
-    expect(reopened.transfers.map((t) => t.id)).toEqual([first.id]);
+    // The transfers still to do stay until the new confirmation (the update asks about them).
+    expect(reopened.transfers).toHaveLength(plan.transfers.length);
     // The stamped one survives a new confirmation.
     const again = cycles.confirm(MONTH, { transfers: [] }, BY).cycle;
     expect(again.transfers.map((t) => t.id)).toEqual([first.id]);

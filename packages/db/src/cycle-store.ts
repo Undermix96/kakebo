@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import {
   EVENT_DAY_MESSAGE,
   MONTHS_LONG,
@@ -14,6 +14,11 @@ import {
   type DebtPatch,
   cycleConfirmSchema,
   cycleDraftSchema,
+  postponeIssue,
+  postponeMonth,
+  transferPatchSchema,
+  type PostponeTarget,
+  type TransferPatch,
   entryStampSchema,
   lastUsedAmounts,
   parseYearMonth,
@@ -101,6 +106,9 @@ export class CycleStore {
           // §13 phase 5c: only present when set, so older cycles read exactly as before.
           ...(e.byTransfer ? { byTransfer: true } : {}),
           ...(e.paidOn ? { paidOn: e.paidOn } : {}),
+          ...(e.debtId ? { debtId: e.debtId } : {}),
+          ...(e.postponedDebtId ? { postponedDebtId: e.postponedDebtId } : {}),
+          ...(e.ignored ? { ignored: true } : {}),
         })),
       transfers: trf
         .filter((t) => t.cycleId === r.id)
@@ -113,6 +121,7 @@ export class CycleStore {
           dueDate: t.dueDate,
           doneOn: t.doneOn,
           coversEntryIds: t.coversEntryIds,
+          ...(t.inBalance ? { inBalance: true } : {}),
         })),
     }));
   }
@@ -163,6 +172,9 @@ export class CycleStore {
         if (e.byTransfer && e.state !== 'excluded' && e.recurringItemId && envelopes.has(e.recurringItemId))
           throw new StoreError('invalid', `«${e.name}» è una busta: non si paga con un bonifico`);
       }
+      const debtIds = [...new Set(d.entries.flatMap((e) => [e.debtId, e.postponedDebtId]).filter((x): x is string => !!x))];
+      if (debtIds.length && tx.select({ id: debts.id }).from(debts).where(inArray(debts.id, debtIds)).all().length !== debtIds.length)
+        throw new StoreError('invalid', 'una delle voci in sospeso non esiste più: ricarica la pagina');
 
       let cycle = tx.select().from(cycles).where(eq(cycles.month, month)).get();
       if (cycle?.status === 'confirmed') {
@@ -186,7 +198,7 @@ export class CycleStore {
       for (const b of d.balances) tx.insert(cycleBalances).values({ cycleId, ...b, createdBy: by, updatedBy: by }).run();
       for (const e of d.entries) {
         tx.insert(cycleEntries)
-          .values({ cycleId, ...e, recurringItemId: e.recurringItemId ?? null, plannedDate: e.plannedDate ?? null, envelopeEntryId: e.envelopeEntryId ?? null, byTransfer: e.byTransfer ?? false, paidOn: e.paidOn ?? null, createdBy: by, updatedBy: by })
+          .values({ cycleId, ...e, recurringItemId: e.recurringItemId ?? null, plannedDate: e.plannedDate ?? null, envelopeEntryId: e.envelopeEntryId ?? null, byTransfer: e.byTransfer ?? false, paidOn: e.paidOn ?? null, debtId: e.debtId ?? null, postponedDebtId: e.postponedDebtId ?? null, ignored: e.ignored ?? false, createdBy: by, updatedBy: by })
           .run();
       }
     });
@@ -259,13 +271,16 @@ export class CycleStore {
     return { cycle: this.getCycle(month), updatedItems };
   }
 
-  /** Back to draft to change it: stamped transfers stay, the others will be recomputed. */
+  /**
+   * Back to draft to change it (also to update it during the cycle). Stamped
+   * transfers stay; the others are kept until the new confirmation replaces them,
+   * so that the update can ask whether they were made.
+   */
   reopen(month: YearMonth, by: string): CycleRecord {
     this.db.transaction((tx) => {
       const cycle = tx.select().from(cycles).where(eq(cycles.month, month)).get();
       if (!cycle) throw new StoreError('not_found', `nessuna programmazione per ${monthName(month)}`);
       if (cycle.status !== 'confirmed') return;
-      tx.delete(cycleTransfers).where(and(eq(cycleTransfers.cycleId, cycle.id), isNull(cycleTransfers.doneOn))).run();
       tx.update(cycles)
         .set({ status: 'draft', confirmedAt: null, updatedAt: nowIso(), updatedBy: by })
         .where(eq(cycles.id, cycle.id))
@@ -279,18 +294,30 @@ export class CycleStore {
     const cycle = this.db.select().from(cycles).where(eq(cycles.month, month)).get();
     if (!cycle) throw new StoreError('not_found', `nessuna bozza per ${monthName(month)}`);
     if (cycle.status !== 'draft') throw new StoreError('conflict', 'una programmazione confermata non si cancella');
-    if (this.db.select({ id: cycleTransfers.id }).from(cycleTransfers).where(eq(cycleTransfers.cycleId, cycle.id)).get())
+    if (this.db.select({ id: cycleTransfers.id }).from(cycleTransfers).where(and(eq(cycleTransfers.cycleId, cycle.id), isNotNull(cycleTransfers.doneOn))).get())
       throw new StoreError('conflict', 'questa bozza ha bonifici già timbrati: non si cancella');
     this.db.delete(cycles).where(eq(cycles.id, cycle.id)).run();
   }
 
   /** Stamps a transfer as done (or removes the stamp with null). */
   setTransferDone(id: string, doneOn: ISODate | null, by: string): CycleRecord {
+    return this.setTransfer(id, { doneOn }, by);
+  }
+
+  /**
+   * Stamps a transfer (`doneOn`, null removes the stamp) and/or says whether a
+   * transfer stamped on a balance day is already in that balance (`inBalance`).
+   */
+  setTransfer(id: string, input: TransferPatch, by: string): CycleRecord {
+    const p = transferPatchSchema.parse(input);
     const t = this.db.select().from(cycleTransfers).where(eq(cycleTransfers.id, id)).get();
     if (!t) throw new StoreError('not_found', 'bonifico non trovato');
+    const doneOn = p.doneOn === undefined ? t.doneOn : p.doneOn;
+    // Without a stamp it cannot be in a balance.
+    const inBalance = doneOn ? (p.inBalance ?? t.inBalance) : false;
     this.db
       .update(cycleTransfers)
-      .set({ doneOn, updatedAt: nowIso(), updatedBy: by })
+      .set({ doneOn, inBalance, updatedAt: nowIso(), updatedBy: by })
       .where(eq(cycleTransfers.id, id))
       .run();
     const month = this.db.select({ m: cycles.month }).from(cycles).where(eq(cycles.id, t.cycleId)).get()!.m;
@@ -332,6 +359,69 @@ export class CycleStore {
     return this.getCycle(month);
   }
 
+  /**
+   * Postpones an expense still to pay, in a draft or a confirmed cycle: to the next
+   * cycle ('next', proposed already ticked there) or among the debts ('debts'). The
+   * entry stays in its cycle, excluded, pointing to the row of "In sospeso". An entry
+   * that came from a row goes back to that row; otherwise a new row is made.
+   * Transfers are not touched: the planning can be updated to recompute them.
+   */
+  postponeEntry(month: YearMonth, entryId: string, to: PostponeTarget, by: string): { cycle: CycleRecord; debt: Debt } {
+    let debtId = '';
+    this.db.transaction((tx) => {
+      const cycle = tx.select().from(cycles).where(eq(cycles.month, month)).get();
+      if (!cycle) throw new StoreError('not_found', `nessuna programmazione per ${monthName(month)}`);
+      const where = and(eq(cycleEntries.cycleId, cycle.id), eq(cycleEntries.id, entryId));
+      const e = tx.select().from(cycleEntries).where(where).get();
+      if (!e) throw new StoreError('not_found', 'voce non trovata');
+      const issue = e.postponedDebtId ? 'questa voce è già stata rimandata' : postponeIssue(e);
+      if (issue) throw new StoreError('invalid', issue);
+      const item = e.recurringItemId
+        ? tx.select({ envelope: recurringItems.envelope }).from(recurringItems).where(eq(recurringItems.id, e.recurringItemId)).get()
+        : undefined;
+      if (item?.envelope) throw new StoreError('invalid', `«${e.name}» è una busta: non si rimanda`);
+
+      const fromMonth = postponeMonth(month, to);
+      const kind = to === 'next' ? 'planned' : 'debt';
+      const now = nowIso();
+      const origin = e.debtId ? tx.select().from(debts).where(eq(debts.id, e.debtId)).get() : undefined;
+      if (origin) {
+        debtId = origin.id;
+        tx.update(debts).set({ fromMonth, kind, paidOn: null, updatedAt: now, updatedBy: by }).where(eq(debts.id, origin.id)).run();
+      } else {
+        debtId = randomUUID();
+        tx.insert(debts)
+          .values({
+            id: debtId,
+            date: e.date,
+            description: e.name,
+            amountCents: e.amountCents!,
+            kind,
+            accountId: e.accountId,
+            fromMonth,
+            byTransfer: e.byTransfer,
+            sourceMonth: month,
+            sourceEntryId: e.id,
+            createdBy: by,
+            updatedBy: by,
+          })
+          .run();
+      }
+      tx.update(cycleEntries).set({ state: 'excluded', postponedDebtId: debtId, updatedAt: now, updatedBy: by }).where(where).run();
+    });
+    return { cycle: this.getCycle(month), debt: this.getDebt(debtId) };
+  }
+
+  /** Leaves an unstamped expense of a past cycle as it is (the next planning stops asking), or asks again. */
+  setEntryIgnored(month: YearMonth, entryId: string, ignored: boolean, by: string): CycleRecord {
+    const cycle = this.db.select().from(cycles).where(eq(cycles.month, month)).get();
+    if (!cycle) throw new StoreError('not_found', `nessuna programmazione per ${monthName(month)}`);
+    const where = and(eq(cycleEntries.cycleId, cycle.id), eq(cycleEntries.id, entryId));
+    if (!this.db.select({ id: cycleEntries.id }).from(cycleEntries).where(where).get()) throw new StoreError('not_found', 'voce non trovata');
+    this.db.update(cycleEntries).set({ ignored, updatedAt: nowIso(), updatedBy: by }).where(where).run();
+    return this.getCycle(month);
+  }
+
   // ---------- debts and dates ----------
 
   listDebts(): Debt[] {
@@ -349,7 +439,18 @@ export class CycleStore {
     const id = randomUUID();
     this.db
       .insert(debts)
-      .values({ id, ...d, paidOn: d.paidOn ?? null, note: d.note || null, createdBy: by, updatedBy: by })
+      .values({
+        id,
+        ...d,
+        paidOn: d.paidOn ?? null,
+        note: d.note || null,
+        kind: d.kind ?? 'debt',
+        accountId: d.accountId ?? null,
+        fromMonth: d.fromMonth ?? null,
+        byTransfer: d.byTransfer ?? false,
+        createdBy: by,
+        updatedBy: by,
+      })
       .run();
     return this.getDebt(id);
   }
@@ -358,13 +459,20 @@ export class CycleStore {
   updateDebt(id: string, input: DebtPatch, by: string): Debt {
     const p = debtPatchSchema.parse(input);
     this.getDebt(id);
-    const set = { ...p, ...('note' in p ? { note: p.note || null } : {}), ...('paidOn' in p ? { paidOn: p.paidOn ?? null } : {}) };
+    const nul = (k: 'paidOn' | 'accountId' | 'fromMonth') => (k in p ? { [k]: p[k] ?? null } : {});
+    const set = { ...p, ...('note' in p ? { note: p.note || null } : {}), ...nul('paidOn'), ...nul('accountId'), ...nul('fromMonth') };
     this.db.update(debts).set({ ...set, updatedAt: nowIso(), updatedBy: by }).where(eq(debts.id, id)).run();
     return this.getDebt(id);
   }
 
   deleteDebt(id: string): void {
     this.getDebt(id);
+    const used = this.db
+      .select({ id: cycleEntries.id })
+      .from(cycleEntries)
+      .where(and(eq(cycleEntries.debtId, id), sql`${cycleEntries.state} <> 'excluded'`))
+      .get();
+    if (used) throw new StoreError('conflict', 'è già in un ciclo: toglila prima dalla programmazione');
     this.db.delete(debts).where(eq(debts.id, id)).run();
   }
 
@@ -523,6 +631,12 @@ const toDebt = (d: DebtRow): Debt => ({
   amountCents: d.amountCents,
   paidOn: d.paidOn,
   note: d.note,
+  kind: d.kind,
+  accountId: d.accountId,
+  fromMonth: d.fromMonth,
+  byTransfer: d.byTransfer,
+  sourceMonth: d.sourceMonth,
+  sourceEntryId: d.sourceEntryId,
 });
 
 const toEvent = (e: EventRow): CalendarEvent => ({ id: e.id, type: e.type, title: e.title, month: e.month, day: e.day, note: e.note });

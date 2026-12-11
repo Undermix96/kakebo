@@ -45,10 +45,11 @@ const events: CalendarEvent[] = [
   { id: 'e5', type: 'birthday', title: 'Compleanno Leo', month: 5, day: 20, note: null },
 ];
 
+const debtDefaults = { kind: 'debt', accountId: null, fromMonth: null, byTransfer: false, sourceMonth: null, sourceEntryId: null } as const;
 const debts: Debt[] = [
-  { id: 'd1', date: '2026-05-26', description: 'Mensa', amountCents: 20000, paidOn: null, note: null },
-  { id: 'd2', date: '2026-05-02', description: 'Luce scale', amountCents: 5000, paidOn: '2026-06-01', note: null },
-  { id: 'd3', date: '2026-01-10', description: 'Dentista', amountCents: 9000, paidOn: null, note: null },
+  { id: 'd1', date: '2026-05-26', description: 'Mensa', amountCents: 20000, paidOn: null, note: null, ...debtDefaults },
+  { id: 'd2', date: '2026-05-02', description: 'Luce scale', amountCents: 5000, paidOn: '2026-06-01', note: null, ...debtDefaults },
+  { id: 'd3', date: '2026-01-10', description: 'Dentista', amountCents: 9000, paidOn: null, note: null, ...debtDefaults },
 ];
 
 const src = { items, events, debts };

@@ -20,6 +20,11 @@ export interface StoredTransfer extends Transfer {
   doneOn: ISODate | null;
   /** Expenses it was meant to cover (for the "why" shown next to it). */
   coversEntryIds: Id[];
+  /**
+   * Stamped on the very day of a balance and already in that balance (asked when the
+   * planning is updated during the cycle). Before that day it is in it anyway.
+   */
+  inBalance?: boolean;
 }
 
 export interface CycleRecord {
@@ -121,7 +126,10 @@ export type TransferInput = z.input<typeof transferInputSchema>;
 export const cycleConfirmSchema = z.object({ transfers: z.array(transferInputSchema) });
 export type CycleConfirm = z.input<typeof cycleConfirmSchema>;
 
-export const transferPatchSchema = z.object({ doneOn: isoDate.nullable() });
+export const transferPatchSchema = z
+  .object({ doneOn: isoDate.nullable().optional(), inBalance: z.boolean().optional() })
+  .refine((p) => p.doneOn !== undefined || p.inBalance !== undefined, 'niente da cambiare');
+export type TransferPatch = z.infer<typeof transferPatchSchema>;
 
 /**
  * Can this cycle entry be paid by a transfer? An expense to be made (catalog or
@@ -147,15 +155,29 @@ export function cycleAccounts<A extends Account>(record: Pick<CycleRecord, 'bala
  * Stored transfers as the engine's fixed transfers. A transfer stamped late counts
  * from the day it was stamped; one stamped early (often a transfer scheduled in the
  * bank's app) stays on its planned day, when the source has the money.
+ *
+ * With the balances, a transfer made before an account's balance date is already
+ * in that balance and its leg there is not applied again (the planning updated
+ * during the cycle); one made on that very day only if flagged `inBalance`.
  */
-export function fixedTransfersOf(transfers: StoredTransfer[], start: ISODate): Transfer[] {
-  return transfers.map((t) => ({
-    fromAccountId: t.fromAccountId,
-    toAccountId: t.toAccountId,
-    amountCents: t.amountCents,
-    date: maxIso(t.doneOn && t.doneOn > t.date ? t.doneOn : t.date, start),
-    dueDate: t.dueDate,
-  }));
+export function fixedTransfersOf(transfers: StoredTransfer[], start: ISODate, balances: Balance[] = []): Transfer[] {
+  const asOf = new Map(balances.map((b) => [b.accountId, b.asOf]));
+  return transfers.map((t) => {
+    const inBalanceOf = t.doneOn
+      ? [t.fromAccountId, t.toAccountId].filter((a) => {
+          const d = asOf.get(a);
+          return d != null && (t.doneOn! < d || (t.doneOn === d && !!t.inBalance));
+        })
+      : [];
+    return {
+      fromAccountId: t.fromAccountId,
+      toAccountId: t.toAccountId,
+      amountCents: t.amountCents,
+      date: maxIso(t.doneOn && t.doneOn > t.date ? t.doneOn : t.date, start),
+      dueDate: t.dueDate,
+      ...(inBalanceOf.length ? { inBalanceOf } : {}),
+    };
+  });
 }
 
 const maxIso = (a: ISODate, b: ISODate) => (a >= b ? a : b);
@@ -179,7 +201,7 @@ export function planStoredCycle(
     entries: record.entries,
     today,
     end: record.endsOn,
-    fixedTransfers: fixedTransfersOf(transfers, start),
+    fixedTransfers: fixedTransfersOf(transfers, start, record.balances),
     options: { ...options, suggest: record.status !== 'confirmed' },
   });
 }
@@ -273,13 +295,25 @@ export const historyImportSchema = z
   });
 export type HistoryImport = z.infer<typeof historyImportSchema>;
 
+export type DebtKind = 'debt' | 'planned';
+
+/** A row of "In sospeso": a debt, or a sporadic expense to plan in a later cycle. */
 export interface Debt {
   id: Id;
   date: ISODate;
   description: string;
   amountCents: Cents;
+  /** Marked as paid by hand. */
   paidOn: ISODate | null;
   note: string | null;
+  kind: DebtKind;
+  accountId: Id | null;
+  /** Proposed (already ticked) in the planning of this cycle month and later. */
+  fromMonth: YearMonth | null;
+  byTransfer: boolean;
+  /** The cycle entry it was postponed from. */
+  sourceMonth: YearMonth | null;
+  sourceEntryId: Id | null;
 }
 
 export interface CalendarEvent {

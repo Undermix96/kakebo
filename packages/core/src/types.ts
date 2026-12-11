@@ -77,6 +77,12 @@ export interface CycleEntry {
    * stays the due day. Only for `byTransfer` expenses.
    */
   paidOn?: ISODate | null;
+  /** Brought in from a row of "In sospeso" (a debt or a sporadic expense to plan). */
+  debtId?: Id | null;
+  /** Postponed to a row of "In sospeso" (the entry is then excluded from its cycle). */
+  postponedDebtId?: Id | null;
+  /** Left as it is when the next planning asked about it (an unstamped transfer). */
+  ignored?: boolean;
 }
 
 /** Balance of an account on a given day (`asOf`): movements dated before it are assumed to be in it. */
@@ -95,4 +101,10 @@ export interface Transfer {
   date: ISODate;
   /** Latest day ("entro il") for the destination to have the money in time. */
   dueDate: ISODate;
+  /**
+   * Accounts whose balance already includes this transfer (it was made before the
+   * balance was read): its leg on those accounts is not applied again. Only for
+   * fixed transfers.
+   */
+  inBalanceOf?: Id[];
 }

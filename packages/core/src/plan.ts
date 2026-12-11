@@ -75,6 +75,8 @@ export type ProjectionRow =
       type: 'transfer';
       date: ISODate;
       fixed: boolean;
+      /** Accounts whose balance already includes it (their leg is not applied). */
+      inBalanceOf?: Id[];
       fromAccountId: Id;
       toAccountId: Id;
       amountCents: Cents;
@@ -300,8 +302,12 @@ export function planCycle(input: PlanInput): PlanResult {
     assertCents(t.amountCents, 'fixed transfer amount');
     const date = maxDate(t.date, start);
     if (date > end) continue;
-    shift(t.fromAccountId, idx(date), -t.amountCents);
-    shift(t.toAccountId, idx(date), t.amountCents);
+    // A leg already in an account's balance is not applied again.
+    const fromIn = t.inBalanceOf?.includes(t.fromAccountId) ?? false;
+    const toIn = t.inBalanceOf?.includes(t.toAccountId) ?? false;
+    if (fromIn && toIn) continue;
+    if (!fromIn) shift(t.fromAccountId, idx(date), -t.amountCents);
+    if (!toIn) shift(t.toAccountId, idx(date), t.amountCents);
     planned.push({ ...t, date, needDate: date, coversEntryIds: [], kind: 'cover', fixed: true });
   }
 
@@ -574,12 +580,13 @@ export function planCycle(input: PlanInput): PlanResult {
   const projection: ProjectionRow[] = events.map((ev) => {
     if (ev.kind === 1) {
       const t = ev.t;
-      running.set(t.fromAccountId, running.get(t.fromAccountId)! - t.amountCents);
-      running.set(t.toAccountId, running.get(t.toAccountId)! + t.amountCents);
+      if (!t.inBalanceOf?.includes(t.fromAccountId)) running.set(t.fromAccountId, running.get(t.fromAccountId)! - t.amountCents);
+      if (!t.inBalanceOf?.includes(t.toAccountId)) running.set(t.toAccountId, running.get(t.toAccountId)! + t.amountCents);
       return {
         type: 'transfer',
         date: t.date,
         fixed: t.fixed,
+        ...(t.inBalanceOf?.length ? { inBalanceOf: t.inBalanceOf } : {}),
         fromAccountId: t.fromAccountId,
         toAccountId: t.toAccountId,
         amountCents: t.amountCents,

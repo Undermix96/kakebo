@@ -12,6 +12,8 @@ import {
   cycleConfirmSchema,
   cycleDraftSchema,
   entryStampSchema,
+  entryIgnoreSchema,
+  postponeSchema,
   historyImportSchema,
   itemCreateSchema,
   transferPatchSchema,
@@ -100,8 +102,18 @@ export function apiRoutes(store: CatalogStore, cycles: CycleStore) {
         const { month, id } = c.req.valid('param');
         return c.json(cycles.setEntryPaid(month, id, c.req.valid('json').paidOn, c.get('identity').id));
       })
+      // Postpone an expense still to pay to the next cycle or among the debts ("In sospeso").
+      .post('/cycles/:month/entries/:id/postpone', entryParam, body(postponeSchema), (c) => {
+        const { month, id } = c.req.valid('param');
+        return c.json(cycles.postponeEntry(month, id, c.req.valid('json').to, c.get('identity').id));
+      })
+      // Leave an unstamped expense of a past cycle as it is (the next planning stops asking).
+      .post('/cycles/:month/entries/:id/ignore', entryParam, body(entryIgnoreSchema), (c) => {
+        const { month, id } = c.req.valid('param');
+        return c.json(cycles.setEntryIgnored(month, id, c.req.valid('json').ignored, c.get('identity').id));
+      })
       .patch('/transfers/:id', idParam, body(transferPatchSchema), (c) =>
-        c.json(cycles.setTransferDone(c.req.valid('param').id, c.req.valid('json').doneOn, c.get('identity').id)),
+        c.json(cycles.setTransfer(c.req.valid('param').id, c.req.valid('json'), c.get('identity').id)),
       )
 
       // ---- reminders: debts and calendar dates (typed in by hand) ----

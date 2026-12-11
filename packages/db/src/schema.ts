@@ -127,6 +127,12 @@ export const cycleEntries = sqliteTable(
     byTransfer: integer('by_transfer', { mode: 'boolean' }).notNull().default(false),
     /** Day an expense paid by a transfer was made; it leaves its account that day. */
     paidOn: text('paid_on'),
+    /** Brought in from a row of "In sospeso" (debts table). */
+    debtId: text('debt_id'),
+    /** Postponed: the row of "In sospeso" it went to (the entry is then excluded). */
+    postponedDebtId: text('postponed_debt_id'),
+    /** Left as it is when the next cycle asked about it (an unstamped transfer). */
+    ignored: integer('ignored', { mode: 'boolean' }).notNull().default(false),
     ...audit,
   },
   (t) => [
@@ -153,6 +159,8 @@ export const cycleTransfers = sqliteTable(
     date: text('date').notNull(),
     dueDate: text('due_date').notNull(),
     doneOn: text('done_on'),
+    /** Stamped on the day of a balance and already in it (planning updated during the cycle). */
+    inBalance: integer('in_balance', { mode: 'boolean' }).notNull().default(false),
     coversEntryIds: text('covers_json', { mode: 'json' }).$type<string[]>().notNull().default(sql`'[]'`),
     ...audit,
   },
@@ -189,6 +197,15 @@ export const debts = sqliteTable(
     amountCents: integer('amount_cents').notNull(),
     paidOn: text('paid_on'),
     note: text('note'),
+    /** 'debt' = to pay when there is room; 'planned' = a sporadic expense to plan (or a postponed one). */
+    kind: text('kind', { enum: ['debt', 'planned'] }).notNull().default('debt'),
+    accountId: text('account_id'),
+    /** Proposed in the planning from this cycle month on (YYYY-MM). */
+    fromMonth: text('from_month'),
+    byTransfer: integer('by_transfer', { mode: 'boolean' }).notNull().default(false),
+    /** Where it was postponed from: cycle month and entry id. */
+    sourceMonth: text('source_month'),
+    sourceEntryId: text('source_entry_id'),
     ...audit,
   },
   (t) => [check('debts_amount', sql`${t.amountCents} >= 0`)],

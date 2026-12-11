@@ -76,6 +76,9 @@ export const cycleEntrySchema = z.object({
   envelopeEntryId: id.nullish(),
   byTransfer: z.boolean().optional(),
   paidOn: isoDate.nullish(),
+  debtId: id.nullish(),
+  postponedDebtId: id.nullish(),
+  ignored: z.boolean().optional(),
 });
 
 export const balanceSchema = z.object({ accountId: id, amountCents: cents, asOf: isoDate });
