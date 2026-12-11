@@ -89,7 +89,8 @@ export function PlanPage() {
   const previous = cycles.data.find((c) => c.month < month && c.status === 'confirmed');
   return (
     <Wizard
-      key={existing?.id ?? 'new'}
+      // By month: a draft saved meanwhile (and the cycles refreshed) must not restart the wizard.
+      key={month}
       month={month}
       today={today}
       catalog={catalog.data}
@@ -226,6 +227,8 @@ function Wizard({
 }) {
   const { settings, items } = catalog;
   const [mode] = useState(wizardMode);
+  // The mode is read once: drop it from the address, or a confirmation would reopen the cycle again.
+  useEffect(() => clearSearch('aggiorna', 'passo'), []);
   const [init] = useState(() => {
     if (existing) {
       const used = new Set(existing.balances.map((b) => b.accountId));
@@ -357,8 +360,6 @@ function Wizard({
       setPendingStep(next === 'exit' ? null : next);
       return;
     }
-    // Saved: coming back later resumes the draft as it is.
-    clearSearch('aggiorna', 'passo');
     if (next === 'exit') navigate('/');
     else setStep(next);
   }

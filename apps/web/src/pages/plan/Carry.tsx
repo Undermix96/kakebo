@@ -43,8 +43,14 @@ export function PreviousMonth({
   const busy = postpone.isPending || stamp.isPending || ignore.isPending;
   const prev = lower(previous.month);
   const next = lower(addMonths(previous.month, 1));
-  const move = (e: CycleEntry, to: 'next' | 'debts') =>
-    postpone.mutate({ month: previous.month, id: e.id, to }, { onSuccess: (r) => to === 'next' && onPostponed(r.debt) });
+  const move = async (e: CycleEntry, to: 'next' | 'debts') => {
+    try {
+      const r = await postpone.mutateAsync({ month: previous.month, id: e.id, to });
+      if (to === 'next') onPostponed(r.debt);
+    } catch {
+      /* shown below */
+    }
+  };
   if (unstamped.length === 0 && others.length === 0) return null;
 
   return (
@@ -68,7 +74,7 @@ export function PreviousMonth({
                 busy={busy}
                 today={today}
                 onDone={(d) => stamp.mutate({ month: previous.month, id: e.id, paidOn: d })}
-                onMove={(to) => move(e, to)}
+                onMove={(to) => void move(e, to)}
                 onIgnore={() => ignore.mutate({ month: previous.month, id: e.id, ignored: true })}
               />
             ))}
@@ -95,7 +101,7 @@ export function PreviousMonth({
                     <span className="font-medium">{e.name}</span>
                   </span>
                   <span className="font-mono">{money(e.amountCents ?? 0)}</span>
-                  <Button disabled={busy} onClick={() => move(e, 'next')}>
+                  <Button disabled={busy} onClick={() => void move(e, 'next')}>
                     riporta in {next}
                   </Button>
                 </div>

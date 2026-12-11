@@ -205,3 +205,23 @@ Source: H §16 (2026-11-10).
 Decision: Phases, tasks, next step, diary and open questions are tracked in the Heph project `kakebo`. The private handoff keeps the specification (with a new §17 of implementation rules). Durable decisions live in this file. Imported from the private handoff and plan at commit `61bfcac`; a full copy of the handoff as it was is kept privately.
 Why: One place for work state, as in the owner's other projects. Spec and decisions stay versioned or private as before.
 Alternatives rejected: Keeping file-based tracking (legacy mode): the owner chose to migrate.
+
+## D34 — Stamped transfers already in a newer balance are not applied again (2026-12-11)
+Decision: When a cycle's balances are read after a stamped transfer, its leg on each account whose balance date is after the stamp is already in that balance and is not applied again (`Transfer.inBalanceOf`, computed by `fixedTransfersOf` from the balances). A transfer stamped on the very day of a balance counts as in it only when flagged (`cycle_transfers.in_balance`, asked at step 2 of an update).
+Why: Updating the planning during the cycle with today's balances applied a transfer made earlier a second time.
+Alternatives rejected: Asking about every stamped transfer: those made before the balance date are always in it.
+
+## D35 — Updating the planning during the cycle reuses the reopen (2026-12-11)
+Decision: "Aggiorna la programmazione" reopens the confirmed cycle and starts the wizard at step 1 with today's date and empty balances (the projected balance of today as a reference); "Ricalcola i bonifici" reopens it at step 4. Reopening no longer deletes the transfers still to do: the next confirmation replaces them, so step 2 can ask whether they were made. While a reopened cycle is a draft, Oggi shows only its banner.
+Why: Fast to build on the existing wizard; the update takes a few minutes.
+Alternatives rejected: An atomic update that never leaves the confirmed state: more work for little gain.
+
+## D36 — "In sospeso": debts and sporadic expenses in one list, state from the cycles (2026-12-11)
+Decision: The debts table also holds sporadic expenses to plan (`kind = 'planned'`, with `from_month`, optional account and "con bonifico") and postponed expenses (`source_month`, `source_entry_id`). A cycle brings a row in as an entry with `debt_id`, also for part of the amount (an installment); an entry postponed to a row is excluded from its cycle and points to it with `postponed_debt_id`. The state of a row is never stored: it is paid when marked by hand, when its entry paid by transfer is stamped, or for a direct debit when flagged as already happened during an update or once its cycle is over.
+Why: Five of the requested features need the same "waiting for a cycle" place; deriving the state avoids keeping two copies in step. A direct debit can slip a weekend, so it is not settled on its day.
+Alternatives rejected: A new table for postponed entries: same shape as a debt. Settling a direct debit on its day: owner's answer, it can be late.
+
+## D37 — Decisions about the previous cycle at step 3 (2026-12-11)
+Decision: Step 3 of a new cycle asks about the previous cycle's expenses paid by transfer and never stamped (made on a day / into the new cycle / among the debts / ignore, `cycle_entries.ignored`), and does not go on until each is decided. Its other pending expenses can be carried over (a missed debit). Both are done by postponing the old entry, so the old cycle shows what happened.
+Why: The owner's request; step 3 is where the cycle's entries are chosen.
+Alternatives rejected: A separate step 0: one more step for something often empty.

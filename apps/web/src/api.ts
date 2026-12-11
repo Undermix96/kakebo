@@ -161,10 +161,24 @@ export function useStampTransfer() {
 }
 
 /** Says whether a transfer stamped on a balance day is already in that balance (planning updated during the cycle). */
-export const useSetTransferInBalance = () =>
-  useCycleMutation<{ id: string; inBalance: boolean }, CycleRecord>(({ id, inBalance }) =>
-    client.api.transfers[':id'].$patch({ param: { id }, json: { inBalance } }),
-  );
+export function useSetTransferInBalance() {
+  const qc = useQueryClient();
+  return useMutation<CycleRecord, ApiError, { id: string; inBalance: boolean }, { before?: CycleRecord[] }>({
+    mutationFn: ({ id, inBalance }) => unwrap(client.api.transfers[':id'].$patch({ param: { id }, json: { inBalance } })),
+    onMutate: async ({ id, inBalance }) => {
+      await qc.cancelQueries({ queryKey: ['cycles'] });
+      const before = qc.getQueryData<CycleRecord[]>(['cycles']);
+      qc.setQueryData<CycleRecord[]>(['cycles'], (list) =>
+        list?.map((c) => ({ ...c, transfers: c.transfers.map((t) => (t.id === id ? { ...t, inBalance } : t)) })),
+      );
+      return { before };
+    },
+    onError: (_e, _v, ctx) => {
+      if (ctx?.before) qc.setQueryData(['cycles'], ctx.before);
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ['cycles'] }),
+  });
+}
 
 /** Postpones an expense to the next cycle or among the debts: refreshes cycles and "In sospeso". */
 export function usePostponeEntry() {
