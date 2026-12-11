@@ -1,7 +1,9 @@
 import { useRef } from 'react';
 import {
   addDays,
+  cycleMonthFor,
   daysBetween,
+  debtState,
   todayInRome,
   type AccountRecord,
   type CycleEntry,
@@ -12,6 +14,8 @@ import {
 } from '@kakebo/core';
 import { useCatalog, useCycles, useDebts, useDeleteDraft, useStampEntry, useStampTransfer } from '../api.ts';
 import { Link } from '../router.tsx';
+import { PostponeButton } from '../ui/Postpone.tsx';
+import { updateHref } from './Plan.tsx';
 import { Button, ErrorNote, Hand, Loading, cx } from '../ui/kit.tsx';
 import { DayCells, Glyph, Notice, Route, Stamp, accountInk, datesBetween, inkScale } from '../ui/cycle.tsx';
 import { formatDay, formatDayLong, formatDayWeek, money, monthName, relativeDay, weekdayLong, fromDay, toDay, theDay } from '../format.ts';
@@ -35,21 +39,31 @@ export function HomePage() {
     );
   if (catalog.data.accounts.length === 0) return <EmptyNotebook />;
 
-  const current = currentCycle(cycles.data, today);
   const draft = cycles.data.find((c) => c.status === 'draft');
+  // A draft with transfers was confirmed and is being updated: the cycle before it is not "today's".
+  const updating = draft && draft.transfers.length > 0 && draft.plannedOn <= today ? draft : undefined;
+  const latest = currentCycle(cycles.data, today);
+  const current = updating && latest && latest.month < updating.month ? undefined : latest;
   const sp = current ? storedPlan(current, catalog.data.accounts, catalog.data.settings) : null;
-  const overdue = (debts.data ?? []).filter((d) => !d.paidOn && d.date < today);
+  // "In sospeso": debts past their day with something left to plan, and expenses meant for the coming cycle.
+  const states = (debts.data ?? []).map((d) => ({ d, st: debtState(d, cycles.data, today) }));
+  const overdue = states.filter(({ d, st }) => d.kind === 'debt' && st.remainingCents > 0 && d.date < today).map(({ d, st }) => ({ ...d, amountCents: st.remainingCents }));
+  const coming = cycleMonthFor(addDays(current?.endsOn ?? today, 1), catalog.data.settings.cycleEndDay);
+  const planned = states.filter(({ d, st }) => d.kind === 'planned' && st.remainingCents > 0 && d.fromMonth != null && d.fromMonth <= coming);
 
   return (
     <div className="-mx-4 -mt-5 flex flex-wrap md:-mx-12 md:-mt-[30px]">
       <section aria-labelledby="verdetto" className="box-border min-w-0 flex-[5_1_440px] px-4 pt-6 pb-2 md:pt-10 md:pr-12 md:pb-14 md:pl-14">
-        {draft && <DraftBanner draft={draft} />}
+        {draft && <DraftBanner draft={draft} updating={draft === updating} />}
         {current && sp ? (
           <Verdict cycle={current} sp={sp} today={today} />
-        ) : (
+        ) : updating ? null : (
           <FirstCycle today={today} hasDraft={!!draft} />
         )}
-        <div className="hidden md:block">{overdue.length > 0 && <Debts debts={overdue} />}</div>
+        <div className="hidden md:block">
+          {overdue.length > 0 && <Debts debts={overdue} />}
+          {planned.length > 0 && <PlannedNote count={planned.length} month={coming} />}
+        </div>
       </section>
 
       <section
@@ -59,7 +73,10 @@ export function HomePage() {
         {current && sp ? (
           <>
             <Agenda plan={sp.plan} accounts={sp.accounts} cycle={current} today={today} />
-            <div className="md:hidden">{overdue.length > 0 && <Debts debts={overdue} compact />}</div>
+            <div className="md:hidden">
+              {overdue.length > 0 && <Debts debts={overdue} compact />}
+              {planned.length > 0 && <PlannedNote count={planned.length} month={coming} />}
+            </div>
             <Accounts plan={sp.plan} accounts={sp.accounts} today={today} />
           </>
         ) : (
@@ -78,12 +95,16 @@ export function HomePage() {
   );
 }
 
-function DraftBanner({ draft }: { draft: CycleRecord }) {
+function DraftBanner({ draft, updating }: { draft: CycleRecord; updating?: boolean }) {
   const del = useDeleteDraft();
   return (
     <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 border-[1.5px] border-dashed border-ink-2 px-4 py-3">
       <span className="min-w-0 flex-1 text-[15px]">
-        <strong>La programmazione di {monthName(draft.month).toLowerCase()} è a metà.</strong>{' '}
+        <strong>
+          {updating
+            ? `Stai aggiornando la programmazione di ${monthName(draft.month).toLowerCase()}: finché non la confermi, qui non vedo il ciclo.`
+            : `La programmazione di ${monthName(draft.month).toLowerCase()} è a metà.`}
+        </strong>{' '}
         <span className="text-ink-2">salvata {formatDayWeek(draft.updatedAt.slice(0, 10))}</span>
       </span>
       <Link href={`/programmazione?mese=${draft.month}`} className="inline-flex min-h-11 items-center rounded-field bg-inv px-4 text-[15px] font-bold text-inv-ink no-underline">
@@ -147,6 +168,9 @@ function Verdict({ cycle, sp, today }: { cycle: CycleRecord; sp: StoredPlan; tod
   ].sort();
   const next = todo[0];
   const late = transfers.filter((t) => !t.doneOn && t.dueDate < today);
+  // Postponed after the confirmation: the transfers still to do were computed with them.
+  // (Postponing touches the cycle; confirming again sets both to the same time.)
+  const postponed = cycle.confirmedAt && cycle.updatedAt > cycle.confirmedAt ? cycle.entries.filter((e) => e.postponedDebtId).length : 0;
   const title = ended
     ? `Il ciclo di ${monthName(cycle.month).toLowerCase()} è finito.`
     : cash
@@ -185,10 +209,29 @@ function Verdict({ cycle, sp, today }: { cycle: CycleRecord; sp: StoredPlan; tod
           </>
         )}
       </p>
-      {ended && (
+      {ended ? (
         <Link href="/programmazione" className="mt-5 inline-flex min-h-12 items-center rounded-field bg-inv px-5 font-bold text-inv-ink no-underline">
           Programma il prossimo ciclo
         </Link>
+      ) : (
+        <Link href={updateHref(cycle.month, 'update')} className="mt-4 inline-flex min-h-11 items-center text-[15px] text-ink-2">
+          Aggiorna la programmazione con i saldi di oggi
+        </Link>
+      )}
+      {!ended && postponed > 0 && transfers.some((t) => !t.doneOn) && (
+        <div className="mt-5">
+          <Notice>
+            <strong>
+              {postponed === 1 ? 'Hai rimandato una spesa' : `Hai rimandato ${postponed} spese`}: i bonifici ancora da fare potrebbero essere troppi.
+            </strong>{' '}
+            Ricalcolali con le voci di adesso: quelli timbrati restano.
+            <div className="mt-2.5">
+              <Link href={updateHref(cycle.month, 'recompute')} className="inline-flex min-h-11 items-center rounded-field bg-inv px-4 font-bold text-inv-ink no-underline">
+                Ricalcola i bonifici
+              </Link>
+            </div>
+          </Notice>
+        </div>
       )}
 
       <div className="mt-[22px]">
@@ -280,9 +323,12 @@ function LatePayments({ cycle, payments, byId, today }: { cycle: CycleRecord; pa
             </strong>{' '}
             Se hai già fatto il bonifico, timbralo; se no, fallo adesso.
             <div className="mt-2.5">
-              <Button variant="primary" disabled={stamp.isPending} onClick={() => stamp.mutate({ month: cycle.month, id: e.id, paidOn: stampDay(cycle, today) })}>
-                L’ho fatto, timbra
-              </Button>
+              <span className="flex flex-wrap items-center gap-3">
+                <Button variant="primary" disabled={stamp.isPending} onClick={() => stamp.mutate({ month: cycle.month, id: e.id, paidOn: stampDay(cycle, today) })}>
+                  L’ho fatto, timbra
+                </Button>
+                {e.amountCents != null && <PostponeButton month={cycle.month} entry={e} />}
+              </span>
             </div>
           </Notice>
         </div>
@@ -318,6 +364,7 @@ function Payments({ cycle, payments, byId, today }: { cycle: CycleRecord; paymen
                   <span className="font-medium">{e.name}</span>
                   <span className="text-xs text-ink-2">da {a?.name}</span>
                 </span>
+                {!done && e.amountCents != null && today <= cycle.endsOn && <PostponeButton month={cycle.month} entry={e} />}
                 {done && (
                   <PaidDay
                     entry={e}
@@ -388,6 +435,18 @@ function PaidDay({ entry: e, min, max, disabled, onChange }: { entry: CycleEntry
   );
 }
 
+/** Sporadic expenses (or postponed ones) waiting for the coming cycle. */
+function PlannedNote({ count, month }: { count: number; month: string }) {
+  return (
+    <p className="mt-5 mb-0 text-[15px]">
+      <Link href="/debiti" className="text-ink">
+        {count === 1 ? '1 spesa in sospeso' : `${count} spese in sospeso`} per {monthName(month).toLowerCase()}
+      </Link>
+      <span className="text-ink-2">: te le propongo nella programmazione.</span>
+    </p>
+  );
+}
+
 function Debts({ debts, compact }: { debts: Debt[]; compact?: boolean }) {
   const total = debts.reduce((s, d) => s + d.amountCents, 0);
   return (
@@ -395,7 +454,7 @@ function Debts({ debts, compact }: { debts: Debt[]; compact?: boolean }) {
       <div className="flex items-baseline justify-between gap-3">
         <h2 className="m-0 font-display text-[22px] font-bold">Conti in sospeso</h2>
         <Link href="/debiti" className="text-sm text-ink-2">
-          i debiti
+          in sospeso
         </Link>
       </div>
       <div className={cx('relative mt-2.5 rounded-[2px] border border-rule px-[18px] pt-4 pb-3.5', compact ? 'bg-paper' : 'bg-page')}>

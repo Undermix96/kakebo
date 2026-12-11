@@ -727,6 +727,8 @@ function Ledger({ plan, accounts, transfers }: { plan: PlanResult; accounts: Acc
                 ) : (
                   !isT && r.originalDate && <span className="text-xs text-ink-2"> · era {ofDay(r.originalDate)}</span>
                 )}
+                {!isT && entries.find((e) => e.id === r.entryId)?.debtId && <span className="text-xs text-ink-2"> · da in sospeso</span>}
+                {isT && r.inBalanceOf?.length ? <span className="text-xs text-ink-2 not-italic"> · già nel saldo</span> : null}
                 {!isT && r.envelope && (
                   <span className="text-xs text-ink-2">
                     {' '}

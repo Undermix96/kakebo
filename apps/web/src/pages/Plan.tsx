@@ -10,6 +10,10 @@ import {
   envelopeStatus,
   fitLeftover,
   fixedTransfersOf,
+  planStoredCycle,
+  pendingForCycle,
+  postponeIssue,
+  previousReview,
   generateCycleEntries,
   isYearMonth,
   planCycle,
@@ -17,17 +21,21 @@ import {
   type AccountRecord,
   type CycleEntry,
   type CycleRecord,
+  type Debt,
   type ISODate,
   type PlanResult,
   type Transfer,
   type YearMonth,
 } from '@kakebo/core';
-import { useCatalog, useConfirmCycle, useCycles, useReopenCycle, useSaveDraft, type Catalog } from '../api.ts';
-import { navigate, Link } from '../router.tsx';
+import { useCatalog, useConfirmCycle, useCycles, useDebts, useReopenCycle, useSaveDraft, type Catalog } from '../api.ts';
+import { PostponeButton } from '../ui/Postpone.tsx';
+import { PendingRows, PreviousMonth, pendingDay } from './plan/Carry.tsx';
+import { clearSearch, navigate, Link, useSearch } from '../router.tsx';
 import { AmountField, Button, ErrorNote, Hand, Loading, Seal, Segmented, cx, inputClass, readAmount } from '../ui/kit.tsx';
 import { Glyph } from '../ui/cycle.tsx';
 import { formatDay, formatDayWeek, money, monthName, weekdayShort, fromDay, toDay, theDay } from '../format.ts';
 import { CycleResult, type LeftoverChoice, type ViewTransfer } from './plan/Result.tsx';
+import { PastTransfers } from './plan/PastTransfers.tsx';
 import { EmptyNotebook } from './EmptyNotebook.tsx';
 
 type Step = 1 | 2 | 3 | 4;
@@ -37,9 +45,11 @@ const STEP_LABELS = ['Saldi', 'Già successo?', 'Voci del ciclo', 'Risultato'] a
 export function PlanPage() {
   const catalog = useCatalog();
   const cycles = useCycles();
+  const debts = useDebts();
   const today = todayInRome();
+  const search = useSearch();
 
-  if (catalog.isPending || cycles.isPending)
+  if (catalog.isPending || cycles.isPending || debts.isPending)
     return (
       <Shell>
         <div className="px-4 md:px-12">
@@ -47,12 +57,12 @@ export function PlanPage() {
         </div>
       </Shell>
     );
-  if (catalog.isError || cycles.isError)
+  if (catalog.isError || cycles.isError || debts.isError)
     return (
       <Shell>
         <div className="flex flex-col items-start gap-4 px-4 py-8 md:px-12">
-          <ErrorNote error={catalog.error ?? cycles.error} />
-          <Button onClick={() => (catalog.refetch(), cycles.refetch())}>Riprova</Button>
+          <ErrorNote error={catalog.error ?? cycles.error ?? debts.error} />
+          <Button onClick={() => (catalog.refetch(), cycles.refetch(), debts.refetch())}>Riprova</Button>
         </div>
       </Shell>
     );
@@ -66,7 +76,7 @@ export function PlanPage() {
     );
 
   // ?mese=AAAA-MM resumes a draft of another month; otherwise the cycle of today.
-  const asked = new URLSearchParams(window.location.search).get('mese');
+  const asked = new URLSearchParams(search).get('mese');
   const month = asked && isYearMonth(asked) ? asked : cycleMonthFor(today, catalog.data.settings.cycleEndDay);
   const existing = cycles.data.find((c) => c.month === month);
   if (existing?.status === 'confirmed') return <AlreadyConfirmed cycle={existing} />;
@@ -77,7 +87,18 @@ export function PlanPage() {
       </Shell>
     );
   const previous = cycles.data.find((c) => c.month < month && c.status === 'confirmed');
-  return <Wizard key={existing?.id ?? 'new'} month={month} today={today} catalog={catalog.data} existing={existing} previous={previous} />;
+  return (
+    <Wizard
+      key={existing?.id ?? 'new'}
+      month={month}
+      today={today}
+      catalog={catalog.data}
+      existing={existing}
+      previous={previous}
+      debts={debts.data}
+      cycles={cycles.data}
+    />
+  );
 }
 
 function Shell({ children, sub, onExit, exitLabel = 'Esci' }: { children: ReactNode; sub?: string; onExit?: () => void; exitLabel?: string }) {
@@ -106,19 +127,50 @@ function Shell({ children, sub, onExit, exitLabel = 'Esci' }: { children: ReactN
   );
 }
 
+/** How the wizard starts on a cycle reopened during the month (read once, from the address). */
+type WizardMode = 'normal' | 'update' | 'recompute';
+const wizardMode = (): WizardMode => {
+  const q = new URLSearchParams(window.location.search);
+  return q.has('aggiorna') ? 'update' : q.get('passo') === '4' ? 'recompute' : 'normal';
+};
+
+/** Address of the update of a confirmed cycle: the planning page reopens it and starts the wizard accordingly. */
+export const updateHref = (month: YearMonth, how: 'update' | 'recompute') =>
+  `/programmazione?${how === 'update' ? 'aggiorna=1' : 'passo=4'}&mese=${month}`;
+
 function AlreadyConfirmed({ cycle }: { cycle: CycleRecord }) {
   const reopen = useReopenCycle();
+  // Arrived with an update asked (from Oggi or the buttons below): reopen it once.
+  const asked = useRef(false);
+  const intent = wizardMode() !== 'normal';
+  useEffect(() => {
+    if (!intent || asked.current) return;
+    asked.current = true;
+    reopen.mutate(cycle.month, { onError: () => clearSearch('aggiorna', 'passo') });
+  }, [intent, cycle.month, reopen]);
+  if (intent && !reopen.isError)
+    return (
+      <Shell>
+        <div className="px-4 md:px-12">
+          <Loading label="riapro la programmazione…" />
+        </div>
+      </Shell>
+    );
   return (
     <Shell sub={`${formatDayWeek(cycle.plannedOn)} → ${formatDayWeek(cycle.endsOn)}`}>
       <main className="box-border w-full max-w-[760px] px-4 py-8 md:px-12 md:py-12">
         <h1 className="m-0 font-display text-[34px] leading-none font-bold md:text-5xl">{monthName(cycle.month)} è già programmato.</h1>
         <p className="mt-3 text-base leading-normal text-ink-2">
-          Se qualcosa è cambiato (un saldo, una spesa nuova) puoi riaprirlo: i bonifici già timbrati restano, gli altri li ricalcolo.
+          Puoi aggiornarlo: riparti dai saldi di oggi, segni cosa è già successo (addebiti e bonifici), aggiungi le spese nuove e ricalcolo i
+          bonifici ancora da fare. Quelli già timbrati restano.
         </p>
         <ErrorNote error={reopen.error} />
         <div className="mt-6 flex flex-wrap gap-3">
-          <Button variant="primary" disabled={reopen.isPending} onClick={() => reopen.mutate(cycle.month)}>
-            Riapri e rifai la programmazione
+          <Button variant="primary" disabled={reopen.isPending} onClick={() => (reopen.reset(), (asked.current = false), navigate(updateHref(cycle.month, 'update')))}>
+            Aggiorna con i saldi di oggi
+          </Button>
+          <Button disabled={reopen.isPending} onClick={() => (reopen.reset(), (asked.current = false), navigate(updateHref(cycle.month, 'recompute')))}>
+            Ricalcola solo i bonifici
           </Button>
           <Button onClick={() => navigate('/')}>Torna a oggi</Button>
         </div>
@@ -140,29 +192,53 @@ const byDate = (list: CycleEntry[]) => [...list].sort((a, b) => (a.date < b.date
 let seq = 0;
 const newId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${(seq++).toString(36)}`;
 
+/** An entry brought in from a row of "In sospeso" (part of it, for an installment). */
+const fromDebt = (d: Debt, accountId: string, amountCents: number, start: ISODate, endsOn: ISODate): CycleEntry => ({
+  id: newId('sosp'),
+  name: d.description,
+  kind: 'expense',
+  accountId,
+  date: pendingDay(d, start, endsOn),
+  amountCents,
+  state: 'pending',
+  origin: 'sporadic',
+  recurringItemId: null,
+  debtId: d.id,
+  ...(d.byTransfer ? { byTransfer: true } : {}),
+});
+
 function Wizard({
   month,
   today,
   catalog,
   existing,
   previous,
+  debts,
+  cycles,
 }: {
   month: YearMonth;
   today: ISODate;
   catalog: Catalog;
   existing: CycleRecord | undefined;
   previous: CycleRecord | undefined;
+  debts: Debt[];
+  cycles: CycleRecord[];
 }) {
   const { settings, items } = catalog;
+  const [mode] = useState(wizardMode);
   const [init] = useState(() => {
     if (existing) {
       const used = new Set(existing.balances.map((b) => b.accountId));
+      // Updated during the cycle: new balances from today, the old ones (projected to today) as a reference.
+      const update = mode === 'update';
       return {
         accounts: catalog.accounts.filter((a) => used.has(a.id)),
         endsOn: existing.endsOn,
-        balances: Object.fromEntries(existing.balances.map((b) => [b.accountId, { text: money(b.amountCents), asOf: b.asOf }])),
+        balances: Object.fromEntries(
+          existing.balances.map((b) => [b.accountId, update ? { text: '', asOf: today } : { text: money(b.amountCents), asOf: b.asOf }]),
+        ),
         entries: existing.entries,
-        step: 3 as Step,
+        step: (update ? 1 : mode === 'recompute' ? 4 : 3) as Step,
       };
     }
     const bounds = cycleBounds(month, today, settings.cycleEndDay);
@@ -171,7 +247,13 @@ function Wizard({
       accounts,
       endsOn: bounds.end,
       balances: Object.fromEntries(accounts.map((a) => [a.id, { text: '', asOf: today }])),
-      entries: generateCycleEntries(items, bounds).entries,
+      // Expenses of "In sospeso" meant for this month come in already ticked (when their account is known).
+      entries: [
+        ...generateCycleEntries(items, bounds).entries,
+        ...pendingForCycle(debts, cycles, month, today)
+          .filter((p) => p.due && p.debt.accountId)
+          .map((p) => fromDebt(p.debt, p.debt.accountId!, p.state.remainingCents, bounds.start, bounds.end)),
+      ],
       step: 1 as Step,
     };
   });
@@ -202,6 +284,20 @@ function Wizard({
   const byId = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
   const itemById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
   const stored = existing?.transfers.filter((t) => t.doneOn) ?? [];
+  /** Step 1 of an update: what each account should have today according to the cycle as it was. */
+  const [reference] = useState(() => {
+    if (!existing || mode !== 'update') return null;
+    try {
+      const old = planStoredCycle({ ...existing, status: 'confirmed' }, catalog.accounts, {
+        roundingCents: settings.roundingCents,
+        leadDays: settings.leadDays,
+      });
+      const day = old.daily.filter((d) => d.date <= today).at(-1) ?? old.daily[0];
+      return day ? day.balances : null;
+    } catch {
+      return null;
+    }
+  });
 
   // ---- derived ----
   const parsedBalances = accounts.map((a) => {
@@ -232,7 +328,8 @@ function Wizard({
       end: endsOn,
     };
     try {
-      const fixed = fixedTransfersOf(stored, start);
+      // A transfer stamped before a balance date is already in that balance.
+      const fixed = fixedTransfersOf(stored, start, input.balances);
       const plan = planCycle({ ...input, fixedTransfers: fixed, options });
       const bare = planCycle({ ...input, options: { ...options, suggest: false } });
       return { plan, bare, fixed, error: null };
@@ -241,7 +338,7 @@ function Wizard({
       throw err;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [balancesOk, JSON.stringify(parsedBalances), deferred, today, endsOn, settings.roundingCents, settings.leadDays]);
+  }, [balancesOk, JSON.stringify(parsedBalances), JSON.stringify(stored), deferred, today, endsOn, settings.roundingCents, settings.leadDays]);
 
   // ---- persistence ----
   const draft = () => ({
@@ -260,6 +357,8 @@ function Wizard({
       setPendingStep(next === 'exit' ? null : next);
       return;
     }
+    // Saved: coming back later resumes the draft as it is.
+    clearSearch('aggiorna', 'passo');
     if (next === 'exit') navigate('/');
     else setStep(next);
   }
@@ -307,6 +406,11 @@ function Wizard({
       setShowErrors(false);
       void persistThen(3);
     } else if (step === 3) {
+      if (undecided > 0) {
+        setShowErrors(true);
+        document.getElementById('mese-scorso')?.scrollIntoView({ block: 'center' });
+        return;
+      }
       if (textErrors.length) {
         setShowErrors(true);
         document.getElementById(`voce-${textErrors[0]!.id}`)?.focus();
@@ -333,6 +437,16 @@ function Wizard({
     setTexts((t) => ({ ...t, [entry.id]: entry.amountCents == null ? '' : money(entry.amountCents) }));
   };
   const removeEntry = (id: string) => setEntries((list) => list.filter((e) => e.id !== id));
+  // ---- "In sospeso" and the previous cycle ----
+  const addFromDebt = (d: Debt, accountId: string, amountCents: number) => {
+    const entry = fromDebt(d, accountId, amountCents, start > cycleStart ? start : cycleStart, endsOn);
+    touched.current.add(entry.id);
+    setEntries((list) => (list.some((e) => e.debtId === d.id && e.state !== 'excluded') ? list : byDate([...list, entry])));
+    setTexts((t) => ({ ...t, [entry.id]: money(amountCents) }));
+  };
+  const removeDebt = (debtId: string) => setEntries((list) => list.filter((e) => !(e.debtId === debtId && e.state !== 'excluded')));
+  const review = previous ? previousReview(previous, (e) => !!e.recurringItemId && !!itemById.get(e.recurringItemId)?.envelope) : null;
+  const undecided = review?.unstamped.length ?? 0;
   /** Paid by a transfer made by hand (§13 phase 5c); turning it off also drops its stamp. */
   const setByTransfer = (id: string, on: boolean) => {
     touched.current.add(id);
@@ -638,6 +752,7 @@ function Wizard({
                 errors={showErrors ? balanceErrors : {}}
                 today={today}
                 previous={previous}
+                reference={reference}
                 onChange={(id, patch) => setBalances((b) => ({ ...b, [id]: { ...b[id]!, ...patch } }))}
               />
             )}
@@ -670,6 +785,9 @@ function Wizard({
                 onRemove={removeEntry}
               />
             )}
+            {step === 2 && existing && existing.transfers.length > 0 && (
+              <PastTransfers transfers={existing.transfers} byId={byId} asOfOf={asOfOf} today={today} />
+            )}
             {step === 3 && (
               <StepEntries
                 heading={heading}
@@ -693,6 +811,48 @@ function Wizard({
                 }}
                 onAdd={addEntry}
                 onByTransfer={setByTransfer}
+                postpone={(e) =>
+                  postponeIssue(e) == null && !isEnvelope(e) && !e.postponedDebtId ? (
+                    <PostponeButton
+                      month={month}
+                      entry={e}
+                      before={async () => {
+                        await save.mutateAsync({ month, draft: draft() });
+                      }}
+                      onDone={(r) => {
+                        touched.current.add(e.id);
+                        setEntry(e.id, { state: 'excluded', postponedDebtId: r.debt.id, paidOn: null });
+                      }}
+                    />
+                  ) : null
+                }
+                top={
+                  <>
+                    {previous && (
+                      <PreviousMonth
+                        previous={previous}
+                        byId={byId}
+                        isEnvelope={isEnvelope}
+                        today={today}
+                        onPostponed={(d) => d.accountId && addFromDebt(d, d.accountId, d.amountCents)}
+                      />
+                    )}
+                    {showErrors && undecided > 0 && (
+                      <p className="mt-2 mb-0 text-[14px] text-verm">Decidi prima cosa fare dei pagamenti non timbrati del mese scorso.</p>
+                    )}
+                    <PendingRows
+                      debts={debts}
+                      cycles={cycles}
+                      month={month}
+                      today={today}
+                      entries={entries}
+                      accounts={accounts}
+                      byId={byId}
+                      onAdd={addFromDebt}
+                      onRemove={removeDebt}
+                    />
+                  </>
+                }
               />
             )}
 
@@ -832,6 +992,7 @@ function StepBalances({
   errors,
   today,
   previous,
+  reference,
   onChange,
 }: {
   heading: React.RefObject<HTMLHeadingElement | null>;
@@ -840,13 +1001,17 @@ function StepBalances({
   errors: Record<string, string | null>;
   today: ISODate;
   previous: CycleRecord | undefined;
+  /** Updating during the cycle: the balance each account should have today. */
+  reference: Record<string, number> | null;
   onChange: (id: string, patch: Partial<BalanceInput>) => void;
 }) {
   return (
     <>
       <StepIntro n={1} title="I saldi di oggi" heading={heading}>
         Apri le app delle banche e copia il saldo disponibile, uno per conto.
-        {previous && ' Sotto ogni campo c’è il saldo del ciclo scorso, come riferimento.'}
+        {reference
+          ? ' Sotto ogni campo c’è il saldo che il ciclo prevedeva per oggi, come riferimento.'
+          : previous && ' Sotto ogni campo c’è il saldo del ciclo scorso, come riferimento.'}
       </StepIntro>
       <div className="mt-7 border-t-[1.5px] border-ink">
         {accounts.map((a) => {
@@ -891,6 +1056,10 @@ function StepBalances({
                 <div id={`rif-${a.id}`} className="mt-1.5 flex justify-end gap-1.5 text-[13px] text-ink-2">
                   {err ? (
                     <span className="text-verm">{err}</span>
+                  ) : reference?.[a.id] != null ? (
+                    <>
+                      previsto per oggi <span className="font-mono text-ink">{money(reference[a.id]!)}</span>
+                    </>
                   ) : ref ? (
                     <>
                       ciclo scorso <span className="font-mono text-ink">{money(ref.amountCents)}</span>
@@ -1359,6 +1528,8 @@ function StepEntries({
   onExclude,
   onAdd,
   onByTransfer,
+  postpone,
+  top,
 }: {
   heading: React.RefObject<HTMLHeadingElement | null>;
   accounts: AccountRecord[];
@@ -1366,6 +1537,10 @@ function StepEntries({
   entries: CycleEntry[];
   texts: Record<string, string>;
   showErrors: boolean;
+  /** The "rimanda" control of an entry, when it can be postponed. */
+  postpone: (e: CycleEntry) => ReactNode;
+  /** Shown under the intro: what comes from the previous cycle and from "In sospeso". */
+  top: ReactNode;
   itemById: Map<string, Catalog['items'][number]>;
   start: ISODate;
   endsOn: ISODate;
@@ -1395,7 +1570,11 @@ function StepEntries({
     const envelope = envelopeStatus(e, spent);
     // Kept visible on an envelope still flagged from before, so the flag can be removed.
     const canTransfer = entryCanBeByTransfer(e) && (!item?.envelope || !!e.byTransfer);
-    const tag = e.envelopeEntryId
+    const tag = e.postponedDebtId
+      ? 'rimandata'
+      : e.debtId
+        ? 'da in sospeso'
+        : e.envelopeEntryId
       ? `dalla busta ${entries.find((x) => x.id === e.envelopeEntryId)?.name ?? ''}`.trim()
       : item?.envelope
         ? 'busta'
@@ -1423,14 +1602,17 @@ function StepEntries({
               {e.name}
             </label>
             {tag && <span className="text-[11px] tracking-[0.08em] text-ink-2 uppercase">{tag}</span>}
-            <button
-              type="button"
-              onClick={() => onExclude(e)}
-              className="min-h-8 cursor-pointer border-none bg-transparent p-0 text-xs text-ink-2 underline"
-              aria-label={`${excluded ? 'Rimetti' : e.origin === 'catalog' ? 'Togli da questo ciclo' : 'Cancella'}: ${e.name}`}
-            >
-              {excluded ? 'rimetti' : e.origin === 'catalog' ? 'non questo mese' : 'togli'}
-            </button>
+            {!e.postponedDebtId && (
+              <button
+                type="button"
+                onClick={() => onExclude(e)}
+                className="min-h-8 cursor-pointer border-none bg-transparent p-0 text-xs text-ink-2 underline"
+                aria-label={`${excluded ? 'Rimetti' : e.origin === 'catalog' ? 'Togli da questo ciclo' : 'Cancella'}: ${e.name}`}
+              >
+                {excluded ? 'rimetti' : e.origin === 'catalog' ? 'non questo mese' : 'togli'}
+              </button>
+            )}
+            {!excluded && postpone(e)}
             {canTransfer && !excluded && (
               <label className="flex min-h-8 cursor-pointer items-center gap-1.5 text-xs text-ink-2">
                 <input
@@ -1524,6 +1706,7 @@ function StepEntries({
         Ti propongo l’importo dell’ultima volta. Quelli <span className="bg-hl px-[3px] text-ink">evidenziati</span> cambiano ogni mese: se
         sai già il numero giusto, scrivilo.
       </StepIntro>
+      {top}
       <div className="mt-[22px] flex flex-wrap items-center justify-between gap-3">
         <Segmented
           label="Raggruppa le voci"

@@ -179,6 +179,31 @@ export function CycleDetailPage({ month }: { month: string }) {
           </>
         }
       />
+      <Postponed cycle={cycle} />
     </div>
+  );
+}
+
+/** Expenses of the cycle postponed to a later cycle or among the debts. */
+function Postponed({ cycle }: { cycle: CycleRecord }) {
+  const list = cycle.entries.filter((e) => e.postponedDebtId);
+  if (list.length === 0) return null;
+  return (
+    <section aria-labelledby="rimandate" className="mt-8 max-w-[760px] px-0 pb-10 md:px-12">
+      <h2 id="rimandate" className="m-0 font-display text-lg font-bold">
+        Rimandate
+      </h2>
+      <div className="mt-2 border-t border-ink">
+        {list.map((e) => (
+          <div key={e.id} className="grid grid-cols-[60px_minmax(0,1fr)_auto] items-center gap-x-3 border-b border-rule py-2 text-[15px]">
+            <span className="font-mono text-sm text-ink-2">{formatDay(e.date)}</span>
+            <span>
+              {e.name} <span className="text-xs text-ink-2">· rimandata, ora in sospeso</span>
+            </span>
+            <span className="font-mono">{e.amountCents == null ? '' : money(e.amountCents)}</span>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }

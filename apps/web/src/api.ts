@@ -160,6 +160,27 @@ export function useStampTransfer() {
   });
 }
 
+/** Says whether a transfer stamped on a balance day is already in that balance (planning updated during the cycle). */
+export const useSetTransferInBalance = () =>
+  useCycleMutation<{ id: string; inBalance: boolean }, CycleRecord>(({ id, inBalance }) =>
+    client.api.transfers[':id'].$patch({ param: { id }, json: { inBalance } }),
+  );
+
+/** Postpones an expense to the next cycle or among the debts: refreshes cycles and "In sospeso". */
+export function usePostponeEntry() {
+  const qc = useQueryClient();
+  return useMutation<{ cycle: CycleRecord; debt: Debt }, ApiError, { month: string; id: string; to: 'next' | 'debts' }>({
+    mutationFn: ({ month, id, to }) => unwrap(client.api.cycles[':month'].entries[':id'].postpone.$post({ param: { month, id }, json: { to } })),
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: ['cycles'] }), qc.invalidateQueries({ queryKey: ['debts'] })]),
+  });
+}
+
+/** Leaves an unstamped expense of a past cycle as it is (or asks again). */
+export const useIgnoreEntry = () =>
+  useCycleMutation<{ month: string; id: string; ignored: boolean }, CycleRecord>(({ month, id, ignored }) =>
+    client.api.cycles[':month'].entries[':id'].ignore.$post({ param: { month, id }, json: { ignored } }),
+  );
+
 /**
  * Stamps an expense paid by a transfer with the day it was made (null removes it),
  * also in a confirmed cycle (§13 phase 5c). Optimistic, like the transfers.

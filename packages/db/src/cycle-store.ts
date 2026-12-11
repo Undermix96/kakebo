@@ -408,6 +408,8 @@ export class CycleStore {
           .run();
       }
       tx.update(cycleEntries).set({ state: 'excluded', postponedDebtId: debtId, updatedAt: now, updatedBy: by }).where(where).run();
+      // Changed after its confirmation: Oggi proposes to recompute the transfers still to do.
+      tx.update(cycles).set({ updatedAt: now, updatedBy: by }).where(eq(cycles.id, cycle.id)).run();
     });
     return { cycle: this.getCycle(month), debt: this.getDebt(debtId) };
   }

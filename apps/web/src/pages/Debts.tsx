@@ -1,73 +1,93 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { formatEuro, openDebts, todayInRome, type Debt, type ISODate } from '@kakebo/core';
+import { debtPaidOn, debtState, formatEuro, isYearMonth, todayInRome, type CycleRecord, type Debt, type DebtState, type ISODate } from '@kakebo/core';
 import { useCatalog, useCreateDebt, useCycles, useDebts, useDeleteDebt, useUpdateDebt } from '../api.ts';
-import { AmountField, Button, ErrorNote, Field, Hand, Loading, cx, inputClass, readAmount } from '../ui/kit.tsx';
-import { debtAge, formatDay, fromDay, money } from '../format.ts';
+import { AmountField, Button, ErrorNote, Field, Hand, Loading, Segmented, cx, inputClass, readAmount } from '../ui/kit.tsx';
+import { Glyph } from '../ui/cycle.tsx';
+import { debtAge, formatDay, fromDay, money, monthName } from '../format.ts';
 import { currentCycle, storedPlan } from '../cycles.ts';
 
-/** Debts: reminders to pay when a cycle has some room. Never planned automatically. */
+/**
+ * "In sospeso": debts to pay when a cycle has some room, and sporadic (or postponed)
+ * expenses to plan in a later cycle. The planning brings them in; their state
+ * (open / planned in a cycle / paid) comes from the cycles.
+ */
 export function DebtsPage() {
   const debts = useDebts();
+  const cycles = useCycles();
   const today = todayInRome();
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
 
-  if (debts.isPending) return <Loading />;
-  if (debts.isError)
+  if (debts.isPending || cycles.isPending) return <Loading />;
+  if (debts.isError || cycles.isError)
     return (
       <div className="flex flex-col items-start gap-4 py-8">
-        <ErrorNote error={debts.error} />
-        <Button onClick={() => debts.refetch()}>Riprova</Button>
+        <ErrorNote error={debts.error ?? cycles.error} />
+        <Button onClick={() => (debts.refetch(), cycles.refetch())}>Riprova</Button>
       </div>
     );
 
-  const open = openDebts(debts.data);
-  const paid = debts.data.filter((d) => d.paidOn).sort((a, b) => (a.paidOn! < b.paidOn! ? 1 : -1));
-  const total = open.reduce((s, d) => s + d.amountCents, 0);
+  const rows = debts.data.map((d) => ({ d, st: debtState(d, cycles.data, today) }));
+  const byDate = (a: Row, b: Row) => (a.d.date < b.d.date ? -1 : a.d.date > b.d.date ? 1 : 0);
+  const live = rows.filter((r) => r.st.status !== 'paid');
+  const planned = live.filter((r) => r.d.kind === 'planned').sort((a, b) => (a.d.fromMonth ?? '').localeCompare(b.d.fromMonth ?? '') || byDate(a, b));
+  const open = live.filter((r) => r.d.kind === 'debt').sort(byDate);
+  const paid = rows
+    .filter((r) => r.st.status === 'paid')
+    .map((r) => ({ ...r, on: debtPaidOn(r.d, r.st) ?? r.d.date }))
+    .sort((a, b) => (a.on < b.on ? 1 : -1));
+  const total = live.reduce((s, r) => s + r.st.remainingCents + r.st.scheduledCents, 0);
+  const editor = (d?: Debt) => <DebtEditor debt={d} today={today} onClose={() => (d ? setEditing(null) : setAdding(false))} />;
+  const list = (items: Row[]) =>
+    items.map((r) =>
+      editing === r.d.id ? (
+        <div key={r.d.id} className="mt-3">
+          {editor(r.d)}
+        </div>
+      ) : (
+        <OpenRow key={r.d.id} debt={r.d} state={r.st} cycles={cycles.data} today={today} onEdit={() => (setEditing(r.d.id), setAdding(false))} />
+      ),
+    );
 
   return (
     <div className="flex flex-wrap gap-x-16 gap-y-8 md:pt-4 md:pl-6">
-      <Summary open={open} total={total} today={today} />
+      <Summary open={open.map((r) => ({ ...r.d, amountCents: r.st.remainingCents + r.st.scheduledCents }))} planned={planned.length} total={total} today={today} />
 
-      <section aria-label="Elenco dei debiti" className="min-w-0 flex-[999_1_560px]">
+      <section aria-label="Elenco delle voci in sospeso" className="min-w-0 flex-[999_1_560px]">
         <div className="flex items-center justify-between gap-3 border-b-2 border-ink pb-2">
-          <h2 className="m-0 font-display text-xl font-bold">Da saldare</h2>
+          <h2 className="m-0 font-display text-xl font-bold">Da programmare</h2>
           {!adding && (
             <Button variant="dashed" onClick={() => (setAdding(true), setEditing(null))}>
-              + Aggiungi debito
+              + Aggiungi
             </Button>
           )}
         </div>
-        {adding && (
-          <div className="mt-3">
-            <DebtEditor today={today} onClose={() => setAdding(false)} />
-          </div>
+        {adding && <div className="mt-3">{editor()}</div>}
+        {list(planned)}
+        {planned.length === 0 && (
+          <p className="m-0 border-b border-rule py-4 text-[15px] text-ink-2">
+            Le spese sporadiche da ricordare (e quelle rimandate) finiscono qui: te le propongo nella programmazione del mese giusto.
+          </p>
         )}
-        {open.map((d) =>
-          editing === d.id ? (
-            <div key={d.id} className="mt-3">
-              <DebtEditor debt={d} today={today} onClose={() => setEditing(null)} />
-            </div>
-          ) : (
-            <OpenRow key={d.id} debt={d} today={today} onEdit={() => (setEditing(d.id), setAdding(false))} />
-          ),
-        )}
+
+        <h2 className="mt-[30px] mb-0 border-b-2 border-ink pb-2 font-display text-xl font-bold">Debiti</h2>
+        {list(open)}
         {open.length === 0 && (
           <p className="m-0 border-b border-rule py-[22px] font-display text-[22px]">
-            {debts.data.length === 0 ? 'Nessun debito segnato.' : 'Niente in sospeso. Bel lavoro.'}
+            {rows.some((r) => r.d.kind === 'debt') ? 'Niente in sospeso. Bel lavoro.' : 'Nessun debito segnato.'}
           </p>
         )}
 
         {paid.length > 0 && (
           <>
             <h2 className="mt-[30px] mb-0 border-b border-ink pb-2 font-display text-lg font-bold text-ink-2">Saldati</h2>
-            {paid.map((d) =>
-              editing === d.id ? (
-                <div key={d.id} className="mt-3">
-                  <DebtEditor debt={d} today={today} onClose={() => setEditing(null)} />
+            {paid.map((r) =>
+              editing === r.d.id ? (
+                <div key={r.d.id} className="mt-3">
+                  {editor(r.d)}
                 </div>
               ) : (
-                <PaidRow key={d.id} debt={d} onEdit={() => (setEditing(d.id), setAdding(false))} />
+                <PaidRow key={r.d.id} debt={r.d} paidOn={r.on} manual={!!r.d.paidOn} onEdit={() => (setEditing(r.d.id), setAdding(false))} />
               ),
             )}
           </>
@@ -77,7 +97,9 @@ export function DebtsPage() {
   );
 }
 
-function Summary({ open, total, today }: { open: Debt[]; total: number; today: ISODate }) {
+type Row = { d: Debt; st: DebtState };
+
+function Summary({ open, planned, total, today }: { open: Debt[]; planned: number; total: number; today: ISODate }) {
   const catalog = useCatalog();
   const cycles = useCycles();
   const overdue = open.filter((d) => d.date < today);
@@ -99,7 +121,7 @@ function Summary({ open, total, today }: { open: Debt[]; total: number; today: I
 
   return (
     <div className="max-w-[380px] flex-[1_1_300px]">
-      <h1 className="m-0 font-display text-[36px] leading-[1.02] font-bold md:text-[52px]">Conti in sospeso</h1>
+      <h1 className="m-0 font-display text-[36px] leading-[1.02] font-bold md:text-[52px]">In sospeso</h1>
       <p className="mt-3.5 mb-0 text-[17px] leading-[1.55]">
         {open.length === 0
           ? 'Qui si segnano le cose da pagare che non entrano nella programmazione: si ricordano, e si timbrano quando sono saldate.'
@@ -117,6 +139,7 @@ function Summary({ open, total, today }: { open: Debt[]; total: number; today: I
           {open.length === 0
             ? 'nessun debito aperto'
             : `${open.length === 1 ? '1 debito' : `${open.length} debiti`}, il più vecchio ${fromDay(oldest!.date)}`}
+          {planned > 0 && ` · ${planned === 1 ? '1 spesa' : `${planned} spese`} da programmare`}
           {overdue.length > 0 && overdue.length < open.length && ` · ${overdue.length} ${overdue.length === 1 ? 'scaduto' : 'scaduti'}`}
         </div>
       </div>
@@ -127,14 +150,29 @@ function Summary({ open, total, today }: { open: Debt[]; total: number; today: I
 
 const ROW = 'grid grid-cols-[86px_minmax(0,1fr)_auto] items-center gap-x-4 border-b border-rule md:grid-cols-[120px_minmax(0,1fr)_110px_190px]';
 
-function OpenRow({ debt: d, today, onEdit }: { debt: Debt; today: ISODate; onEdit: () => void }) {
+/** Where a row stands in the cycles: "programmata in dicembre, il 15", "restano 300". */
+function statusLine(d: Debt, st: DebtState): string | null {
+  const parts: string[] = [];
+  for (const l of st.scheduled) parts.push(`programmata in ${monthName(l.month).toLowerCase()}, ${formatDay(l.date)} (${money(l.amountCents)})`);
+  if (st.paidCents > 0) parts.push(`già pagati ${money(st.paidCents)}`);
+  if (st.status === 'open' && (st.paidCents > 0 || st.scheduledCents > 0)) parts.push(`restano ${money(st.remainingCents)}`);
+  if (st.status === 'open' && d.kind === 'planned' && d.fromMonth) parts.push(`da ${monthName(d.fromMonth).toLowerCase()}`);
+  return parts.length ? parts.join(' · ') : null;
+}
+
+function OpenRow({ debt: d, state: st, cycles, today, onEdit }: { debt: Debt; state: DebtState; cycles: CycleRecord[]; today: ISODate; onEdit: () => void }) {
   const update = useUpdateDebt();
   const late = d.date < today;
+  const catalog = useCatalog();
+  const account = catalog.data?.accounts.find((a) => a.id === d.accountId);
+  const line = statusLine(d, st);
+  const source = d.sourceMonth && cycles.some((c) => c.month === d.sourceMonth) ? `rimandata da ${monthName(d.sourceMonth).toLowerCase()}` : null;
+  const shown = st.remainingCents + st.scheduledCents;
   return (
     <div className={cx(ROW, 'gap-y-2 py-3.5')}>
       <span className="font-mono leading-tight">
         <span className="block text-[15px] font-semibold">{formatDay(d.date)}</span>
-        <span className={cx('block font-sans text-xs', late ? 'text-ink-2' : 'text-verm')}>{debtAge(d.date, today)}</span>
+        {d.kind === 'debt' && <span className={cx('block font-sans text-xs', late ? 'text-ink-2' : 'text-verm')}>{debtAge(d.date, today)}</span>}
       </span>
       <span className="min-w-0">
         <button
@@ -145,13 +183,25 @@ function OpenRow({ debt: d, today, onEdit }: { debt: Debt; today: ISODate; onEdi
         >
           {d.description}
         </button>
+        {(account || d.byTransfer || source) && (
+          <span className="flex flex-wrap items-center gap-x-1.5 text-[13px] text-ink-2">
+            {account && (
+              <>
+                <Glyph account={account} /> {account.name}
+              </>
+            )}
+            {d.byTransfer && <span>· con bonifico</span>}
+            {source && <span>· {source}</span>}
+          </span>
+        )}
+        {line && <span className={cx('block text-[13px]', st.status === 'scheduled' ? 'text-ink' : 'text-ink-2')}>{line}</span>}
         {d.note && <span className="block text-[13px] text-ink-2">{d.note}</span>}
       </span>
-      <span className="text-right font-mono text-lg font-semibold">{money(d.amountCents)}</span>
+      <span className="text-right font-mono text-lg font-semibold">{money(shown)}</span>
       <Button
         className="col-span-full justify-self-stretch md:col-span-1 md:justify-self-end"
         disabled={update.isPending}
-        aria-label={`Segna come saldato: ${d.description} del ${formatDay(d.date)}, ${money(d.amountCents)} euro`}
+        aria-label={`Segna come saldato: ${d.description} del ${formatDay(d.date)}, ${money(shown)} euro`}
         onClick={() => update.mutate({ id: d.id, patch: { paidOn: today } })}
       >
         Segna come saldato
@@ -165,13 +215,16 @@ function OpenRow({ debt: d, today, onEdit }: { debt: Debt; today: ISODate; onEdi
   );
 }
 
-function PaidRow({ debt: d, onEdit }: { debt: Debt; onEdit: () => void }) {
+function PaidRow({ debt: d, paidOn, manual, onEdit }: { debt: Debt; paidOn: ISODate; manual: boolean; onEdit: () => void }) {
   const update = useUpdateDebt();
   return (
     <div className={cx(ROW, 'gap-y-1.5 py-3')}>
       <span className="font-mono text-sm leading-tight text-ink-2">
         {formatDay(d.date)}
-        <span className="block font-sans text-xs">saldato {formatDay(d.paidOn!)}</span>
+        <span className="block font-sans text-xs">
+          saldato {formatDay(paidOn)}
+          {!manual && ' · dal ciclo'}
+        </span>
       </span>
       <button
         type="button"
@@ -190,7 +243,7 @@ function PaidRow({ debt: d, onEdit }: { debt: Debt; onEdit: () => void }) {
           <span className="text-xl">済</span>
           <span className="mt-0.5 text-[8px] tracking-[0.06em]">SALDATO</span>
         </span>
-        <Button
+        {manual && <Button
           variant="danger"
           className="px-1.5 text-[13.5px] text-ink-2"
           disabled={update.isPending}
@@ -198,7 +251,7 @@ function PaidRow({ debt: d, onEdit }: { debt: Debt; onEdit: () => void }) {
           onClick={() => update.mutate({ id: d.id, patch: { paidOn: null } })}
         >
           annulla
-        </Button>
+        </Button>}
       </span>
     </div>
   );
@@ -209,6 +262,12 @@ function DebtEditor({ debt, today, onClose }: { debt?: Debt; today: ISODate; onC
   const [description, setDescription] = useState(debt?.description ?? '');
   const [amount, setAmount] = useState(debt ? formatEuro(debt.amountCents, { symbol: false }) : '');
   const [note, setNote] = useState(debt?.note ?? '');
+  const [kind, setKind] = useState<Debt['kind']>(debt?.kind ?? 'debt');
+  const [accountId, setAccountId] = useState(debt?.accountId ?? '');
+  const [fromMonth, setFromMonth] = useState(debt?.fromMonth ?? '');
+  const [byTransfer, setByTransfer] = useState(debt?.byTransfer ?? false);
+  const catalog = useCatalog();
+  const accounts = (catalog.data?.accounts ?? []).filter((a) => a.active || a.id === accountId);
   const [problem, setProblem] = useState<string | null>(null);
   const create = useCreateDebt();
   const update = useUpdateDebt();
@@ -223,25 +282,45 @@ function DebtEditor({ debt, today, onClose }: { debt?: Debt; today: ISODate; onC
     const cents = readAmount(amount);
     if (!description.trim()) return setProblem('scrivi di cosa si tratta');
     if (!date) return setProblem('manca la data');
-    if (cents == null || cents <= 0) return setProblem('scrivi l’importo: un debito senza importo non si segna');
+    if (cents == null || cents <= 0) return setProblem('scrivi l’importo: una voce senza importo non si segna');
+    if (kind === 'planned' && !isYearMonth(fromMonth)) return setProblem('scegli il mese in cui programmarla');
     setProblem(null);
-    const value = { date, description: description.trim(), amountCents: cents, note: note.trim() || null };
+    const value = {
+      date,
+      description: description.trim(),
+      amountCents: cents,
+      note: note.trim() || null,
+      kind,
+      accountId: accountId || null,
+      fromMonth: kind === 'planned' ? fromMonth : null,
+      byTransfer,
+    };
     if (debt) update.mutate({ id: debt.id, patch: value }, { onSuccess: onClose });
     else create.mutate(value, { onSuccess: onClose });
   };
 
   return (
     <form
-      aria-label={debt ? `Modifica ${debt.description}` : 'Nuovo debito'}
+      aria-label={debt ? `Modifica ${debt.description}` : 'Nuova voce in sospeso'}
       onSubmit={submit}
       onKeyDown={(e) => e.key === 'Escape' && onClose()}
       className="mb-1.5 animate-open border-[1.5px] border-ink bg-page px-4 pt-5 pb-[18px] md:px-[22px]"
     >
-      <div className="flex flex-wrap items-end gap-x-5 gap-y-4">
+      <Segmented
+        label="Tipo"
+        size="sm"
+        options={[
+          ['debt', 'debito'],
+          ['planned', 'spesa da programmare'],
+        ]}
+        value={kind}
+        onChange={setKind}
+      />
+      <div className="mt-4 flex flex-wrap items-end gap-x-5 gap-y-4">
         <Field label="cosa" className="flex-[3_1_220px]">
           <input ref={ref} className={inputClass} value={description} maxLength={200} onChange={(e) => setDescription(e.target.value)} />
         </Field>
-        <Field label="scaduto il" className="flex-[0_1_180px]">
+        <Field label={kind === 'debt' ? 'scaduto il' : 'giorno (indicativo)'} className="flex-[0_1_180px]">
           <input type="date" className={inputClass} value={date} onChange={(e) => setDate(e.target.value)} />
         </Field>
         <Field label="importo" className="flex-[0_1_150px]">
@@ -250,6 +329,27 @@ function DebtEditor({ debt, today, onClose }: { debt?: Debt; today: ISODate; onC
             <span className="text-[15px] text-ink-2">€</span>
           </span>
         </Field>
+      </div>
+      <div className="mt-3.5 flex flex-wrap items-end gap-x-5 gap-y-4">
+        {kind === 'planned' && (
+          <Field label="programmala da" className="flex-[0_1_180px]">
+            <input type="month" className={inputClass} value={fromMonth} onChange={(e) => setFromMonth(e.target.value)} />
+          </Field>
+        )}
+        <Field label="conto (facoltativo)" className="flex-[0_1_200px]">
+          <select className={inputClass} value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+            <option value="">—</option>
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <label className="flex min-h-11 cursor-pointer items-center gap-2 text-[15px]">
+          <input type="checkbox" checked={byTransfer} onChange={(e) => setByTransfer(e.target.checked)} className="m-0 size-5 accent-(--k-ink)" />
+          con bonifico
+        </label>
       </div>
       <Field label="nota (facoltativa)" className="mt-3.5">
         <input className={cx(inputClass, 'text-[15px]')} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />

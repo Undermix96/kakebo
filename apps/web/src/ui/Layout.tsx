@@ -8,7 +8,7 @@ const NAV: [Section, string, string][] = [
   ['home', 'Oggi', '/'],
   ['cal', 'Calendario', '/calendario'],
   ['cat', 'Catalogo', '/catalogo'],
-  ['deb', 'Debiti', '/debiti'],
+  ['deb', 'In sospeso', '/debiti'],
   ['sto', 'Storico', '/storico'],
   ['imp', 'Impostazioni', '/impostazioni'],
 ];
@@ -18,7 +18,7 @@ const TABS: [Section[], string, string][] = [
   [['home'], 'Oggi', '/'],
   [['cal'], 'Anno', '/calendario'],
   [['cat'], 'Voci', '/catalogo'],
-  [['deb'], 'Debiti', '/debiti'],
+  [['deb'], 'In sospeso', '/debiti'],
   [['imp', 'sto'], 'Altro', '/impostazioni'],
 ];
 
@@ -26,7 +26,7 @@ const PHONE_TITLE: Record<Section, string> = {
   home: 'Oggi',
   cal: 'L’anno',
   cat: 'Le voci',
-  deb: 'Debiti',
+  deb: 'In sospeso',
   sto: 'Altro',
   imp: 'Altro',
 };

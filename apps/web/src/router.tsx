@@ -7,7 +7,7 @@ const notify = () => listeners.forEach((l) => l());
 window.addEventListener('popstate', notify);
 
 export function navigate(to: string) {
-  if (to === window.location.pathname) return;
+  if (to === window.location.pathname + window.location.search) return;
   window.history.pushState(null, '', to);
   window.scrollTo(0, 0);
   notify();
@@ -21,6 +21,28 @@ export function usePath(): string {
     },
     () => window.location.pathname,
   );
+}
+
+/** The query string, to read options such as ?mese=AAAA-MM. */
+export function useSearch(): string {
+  return useSyncExternalStore(
+    (cb) => {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
+    () => window.location.search,
+  );
+}
+
+/** Drops these options from the query string (all of them without names), without a new history entry. */
+export function clearSearch(...names: string[]) {
+  const q = new URLSearchParams(window.location.search);
+  const before = q.toString();
+  if (names.length === 0) names = [...q.keys()];
+  for (const n of names) q.delete(n);
+  if (q.toString() === before) return;
+  window.history.replaceState(null, '', window.location.pathname + (q.size ? `?${q}` : ''));
+  notify();
 }
 
 export function Link({ href, onClick, ...rest }: AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) {
