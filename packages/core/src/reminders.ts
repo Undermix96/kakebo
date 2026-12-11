@@ -5,6 +5,7 @@ import { dateInMonth, daysInMonth, formatDate, formatYearMonth, minDate, monthOf
 import { DEFAULT_END_DAY, entryDay, occursInMonth } from './cycle.ts';
 import type { CatalogItem } from './catalog.ts';
 import type { CalendarEvent, CycleRecord, Debt } from './cycle-record.ts';
+import { debtState } from './pending.ts';
 import type { Id } from './types.ts';
 import { id, isoDate, positiveCents, yearMonth } from './schemas.ts';
 
@@ -105,6 +106,8 @@ export interface CalendarSources {
   debts: Debt[];
   /** Stored cycles: only confirmed ones are used. */
   cycles?: CalendarCycle[];
+  /** Today: with it, a row paid through the cycles is no longer shown as open. */
+  today?: ISODate;
   /** Settings' cycle end day (where a cycle starts at the latest). */
   cycleEndDay?: number;
 }
@@ -210,7 +213,7 @@ export function monthCalendar(ym: YearMonth, src: CalendarSources): CalendarItem
   }
 
   for (const d of src.debts) {
-    if (d.paidOn) continue;
+    if (d.paidOn || (src.today && debtState(d, src.cycles ?? [], src.today).status === 'paid')) continue;
     // A sporadic expense to plan shows "in the month" it is meant for; a debt on its day.
     if (d.kind === 'planned' && d.fromMonth) {
       if (d.fromMonth === ym) out.push({ key: `debt:${d.id}`, type: 'debt', name: d.description, date: null, amountCents: d.amountCents, refId: d.id });

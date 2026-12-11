@@ -254,8 +254,9 @@ function Wizard({
       entries: [
         ...generateCycleEntries(items, bounds).entries,
         ...pendingForCycle(debts, cycles, month, today)
-          .filter((p) => p.due && p.debt.accountId)
-          .map((p) => fromDebt(p.debt, p.debt.accountId!, p.state.remainingCents, bounds.start, bounds.end)),
+          // A row on an account closed meanwhile is left to be ticked by hand.
+          .filter((p) => p.due && accounts.some((a) => a.id === p.debt.accountId))
+          .map((p) => fromDebt(p.debt, p.debt.accountId!, p.proposedCents, bounds.start, bounds.end)),
       ],
       step: 1 as Step,
     };
@@ -344,17 +345,17 @@ function Wizard({
   }, [balancesOk, JSON.stringify(parsedBalances), JSON.stringify(stored), deferred, today, endsOn, settings.roundingCents, settings.leadDays]);
 
   // ---- persistence ----
-  const draft = () => ({
+  const draft = (list: CycleEntry[] = entries) => ({
     plannedOn: today,
     endsOn,
     balances: parsedBalances as { accountId: string; amountCents: number; asOf: ISODate }[],
-    entries,
+    entries: list,
   });
 
-  async function persistThen(next: Step | 'exit') {
+  async function persistThen(next: Step | 'exit', list?: CycleEntry[]) {
     setSaveError(null);
     try {
-      await save.mutateAsync({ month, draft: draft() });
+      await save.mutateAsync({ month, draft: draft(list) });
     } catch (err) {
       setSaveError(err);
       setPendingStep(next === 'exit' ? null : next);
@@ -364,16 +365,18 @@ function Wizard({
     else setStep(next);
   }
 
-  function applyDefaultStates() {
+  function withBalanceStates(list: CycleEntry[]): CycleEntry[] {
     const bals = parsedBalances as { accountId: string; amountCents: number; asOf: ISODate }[];
-    setEntries((list) =>
-      list.map((e) => {
-        // Paid before the balance date: the transfer is already in the balance (§13 phase 5c).
-        const asOf = bals.find((b) => b.accountId === e.accountId)?.asOf;
-        if (e.state === 'pending' && e.paidOn && asOf && e.paidOn < asOf) return { ...e, state: 'included_in_balance' };
-        return touched.current.has(e.id) || e.origin !== 'catalog' || e.state === 'excluded' ? e : { ...e, state: defaultEntryState(e, bals) };
-      }),
-    );
+    return list.map((e) => {
+      const asOf = bals.find((b) => b.accountId === e.accountId)?.asOf;
+      // A movement added by hand is in the balance when dated before it (an update reads newer
+      // balances), and counts again if the balance date is moved back.
+      if (e.origin === 'past_movement' && e.state !== 'excluded' && asOf)
+        return { ...e, state: e.date < asOf ? 'included_in_balance' : 'pending' };
+      // Paid before the balance date: the transfer is already in the balance (§13 phase 5c).
+      if (e.state === 'pending' && asOf && e.paidOn && e.paidOn < asOf) return { ...e, state: 'included_in_balance' };
+      return touched.current.has(e.id) || e.origin !== 'catalog' || e.state === 'excluded' ? e : { ...e, state: defaultEntryState(e, bals) };
+    });
   }
 
   const textErrors = entries.filter((e) => {
@@ -396,8 +399,9 @@ function Wizard({
         return;
       }
       setShowErrors(false);
-      applyDefaultStates();
-      void persistThen(2);
+      const next = withBalanceStates(entries);
+      setEntries(next);
+      void persistThen(2, next);
     } else if (step === 2) {
       if (pastErrors.length) {
         setShowErrors(true);
@@ -422,7 +426,11 @@ function Wizard({
     }
   }
 
-  const exit = () => (step === 1 && !existing ? navigate('/') : void persistThen('exit'));
+  const exit = () => {
+    // At step 1 there is nothing to save for a new cycle, nor until every balance is written.
+    if (step === 1 && (!existing || !balancesOk)) navigate('/');
+    else void persistThen('exit', step === 1 ? withBalanceStates(entries) : undefined);
+  };
 
   // ---- entry editing ----
   const setEntry = (id: string, patch: Partial<CycleEntry>) => setEntries((list) => list.map((e) => (e.id === id ? { ...e, ...patch } : e)));
@@ -765,6 +773,7 @@ function Wizard({
                 entries={entries}
                 texts={texts}
                 showErrors={showErrors}
+                updating={mode === 'update'}
                 onAmount={setAmount}
                 asOfOf={asOfOf}
                 today={today}
@@ -835,7 +844,12 @@ function Wizard({
                         byId={byId}
                         isEnvelope={isEnvelope}
                         today={today}
-                        onPostponed={(d) => d.accountId && addFromDebt(d, d.accountId, d.amountCents)}
+                        onPostponed={(d, cents) => {
+                          if (!d.accountId) return;
+                          // The row may already be ticked with the rest of it: it takes the postponed amount instead.
+                          removeDebt(d.id);
+                          addFromDebt(d, d.accountId, cents);
+                        }}
                       />
                     )}
                     {showErrors && undecided > 0 && (
@@ -1134,6 +1148,7 @@ function StepPast({
   entries,
   texts,
   showErrors,
+  updating,
   onAmount,
   asOfOf,
   today,
@@ -1154,6 +1169,8 @@ function StepPast({
   entries: CycleEntry[];
   texts: Record<string, string>;
   showErrors: boolean;
+  /** Updating during the cycle: past entries start unticked, to be marked by hand. */
+  updating: boolean;
   onAmount: (id: string, text: string) => void;
   asOfOf: (accountId: string) => ISODate;
   today: ISODate;
@@ -1184,7 +1201,8 @@ function StepPast({
     <>
       <StepIntro n={2} title="Già successo?" heading={heading}>
         Queste voci hanno una data uguale o precedente al saldo: se sono già passate dal conto, sono dentro il numero che hai scritto.
-        Togli la spunta solo a quelle non ancora addebitate. Se una voce prevista più avanti è già passata, anticipala qui.
+        {updating ? ' Spunta quelle già passate dal conto.' : ' Togli la spunta solo a quelle non ancora addebitate.'} Se una voce prevista più
+        avanti è già passata, anticipala qui.
       </StepIntro>
       <div className="mt-[26px] border-t-[1.5px] border-ink">
         {past.length === 0 && (

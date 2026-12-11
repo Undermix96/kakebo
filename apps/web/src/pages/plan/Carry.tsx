@@ -33,7 +33,7 @@ export function PreviousMonth({
   isEnvelope: (e: CycleEntry) => boolean;
   today: ISODate;
   /** A row was postponed to the next cycle: bring it into this one. */
-  onPostponed: (debt: Debt) => void;
+  onPostponed: (debt: Debt, amountCents: number) => void;
 }) {
   const { unstamped, others } = previousReview(previous, isEnvelope);
   const [showOthers, setShowOthers] = useState(false);
@@ -46,7 +46,8 @@ export function PreviousMonth({
   const move = async (e: CycleEntry, to: 'next' | 'debts') => {
     try {
       const r = await postpone.mutateAsync({ month: previous.month, id: e.id, to });
-      if (to === 'next') onPostponed(r.debt);
+      // Only what was postponed: the row may be a debt paid in installments.
+      if (to === 'next') onPostponed(r.debt, e.amountCents!);
     } catch {
       /* shown below */
     }
@@ -214,7 +215,7 @@ export function PendingRows({
         Spunta quello che paghi in questo ciclo. Se ne paghi solo una parte, cambia l’importo nella lista: il resto rimane in sospeso.
       </p>
       <div className="mt-2 border-t border-rule">
-        {proposals.map(({ debt: d, state, due }) => {
+        {proposals.map(({ debt: d, state, due, proposedCents }) => {
           const entry = inCycle.get(d.id);
           const accountId = entry?.accountId ?? d.accountId ?? accountOf[d.id] ?? '';
           const label = d.kind === 'debt' ? 'debito' : d.sourceMonth ? `rimandata da ${lower(d.sourceMonth)}` : 'da programmare';
@@ -225,7 +226,7 @@ export function PendingRows({
                   type="checkbox"
                   checked={!!entry}
                   disabled={!entry && !accountId}
-                  onChange={() => (entry ? onRemove(d.id) : onAdd(d, accountId, state.remainingCents))}
+                  onChange={() => (entry ? onRemove(d.id) : onAdd(d, accountId, proposedCents))}
                   className="m-0 size-5 cursor-pointer accent-(--k-ink)"
                 />
                 <span className="min-w-0">

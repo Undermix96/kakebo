@@ -91,7 +91,29 @@ describe('debtState', () => {
   });
 });
 
+describe('debtState, edge cases', () => {
+  it('counts a transfer flagged as already in the balance as paid, even without a stamp', () => {
+    const c = cycle('2026-12', '2027-01-10', [entry({ byTransfer: true, state: 'included_in_balance' })]);
+    expect(debtState(debt(), [c], '2026-12-20').status).toBe('paid');
+  });
+
+  it('does not settle a direct debit of a draft just because its month is over', () => {
+    const c = { ...cycle('2026-12', '2027-01-10', [entry()]), status: 'draft' as const };
+    expect(debtState(debt(), [c], '2027-02-01').status).toBe('scheduled');
+  });
+});
+
 describe('pendingForCycle', () => {
+  it('proposes only the installment that was postponed, not the whole debt', () => {
+    const c = cycle('2026-12', '2027-01-10', [entry({ amountCents: 10000, state: 'excluded', postponedDebtId: 'd1' })]);
+    const [p] = pendingForCycle([debt({ kind: 'planned', fromMonth: '2027-01' })], [c], '2027-01', '2027-01-11');
+    expect(p).toMatchObject({ due: true, proposedCents: 10000 });
+    expect(p!.state.remainingCents).toBe(30000);
+    // Once January has taken it, February proposes what is left, not the old installment.
+    const jan = cycle('2027-01', '2027-02-10', [entry({ amountCents: 10000, date: '2027-01-15' })]);
+    expect(pendingForCycle([debt({ kind: 'planned', fromMonth: '2027-01' })], [jan, c], '2027-02', '2027-02-11')[0]).toMatchObject({ proposedCents: 20000 });
+  });
+
   it('proposes rows with something left, the ones meant for this month first', () => {
     const debts = [
       debt({ id: 'old', date: '2026-01-01' }),
@@ -122,6 +144,7 @@ describe('postponing', () => {
     expect(postponeIssue(entry({ state: 'included_in_balance' }))).not.toBeNull();
     expect(postponeIssue(entry({ byTransfer: true, paidOn: '2026-12-01' }))).not.toBeNull();
     expect(postponeIssue(entry({ amountCents: null }))).not.toBeNull();
+    expect(postponeIssue(entry({ amountCents: 0 }))).not.toBeNull();
   });
 
   it('goes to the next cycle month, or to no month among the debts', () => {
@@ -146,6 +169,13 @@ describe('postponing', () => {
 });
 
 describe('the calendar', () => {
+  it('no longer shows a row paid through a cycle as open', async () => {
+    const { monthCalendar } = await import('./reminders.ts');
+    const c = cycle('2026-12', '2027-01-10', [entry({ byTransfer: true, paidOn: '2026-12-14' })]);
+    const src = { items: [], events: [], debts: [debt()], cycles: [c], today: '2026-12-20' };
+    expect(monthCalendar('2026-11', src).filter((i) => i.type === 'debt')).toEqual([]);
+  });
+
   it('shows an expense to plan "in the month" it is meant for, a debt on its day', async () => {
     const { monthCalendar } = await import('./reminders.ts');
     const debts = [debt({ id: 'p', kind: 'planned', fromMonth: '2027-01', date: '2026-11-20' }), debt({ id: 'd', date: '2026-11-20' })];

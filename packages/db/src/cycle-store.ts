@@ -139,7 +139,7 @@ export class CycleStore {
 
   // ---------- planning ----------
 
-  private assertAccounts(tx: Tx, ids: string[]) {
+  private assertAccounts(tx: Tx | Db, ids: string[]) {
     const wanted = [...new Set(ids)];
     if (wanted.length === 0) return;
     const found = tx.select({ id: accounts.id }).from(accounts).where(inArray(accounts.id, wanted)).all();
@@ -438,6 +438,7 @@ export class CycleStore {
 
   createDebt(input: DebtCreate, by: string): Debt {
     const d = debtCreateSchema.parse(input);
+    if (d.accountId) this.assertAccounts(this.db, [d.accountId]);
     const id = randomUUID();
     this.db
       .insert(debts)
@@ -461,6 +462,7 @@ export class CycleStore {
   updateDebt(id: string, input: DebtPatch, by: string): Debt {
     const p = debtPatchSchema.parse(input);
     this.getDebt(id);
+    if (p.accountId) this.assertAccounts(this.db, [p.accountId]);
     const nul = (k: 'paidOn' | 'accountId' | 'fromMonth') => (k in p ? { [k]: p[k] ?? null } : {});
     const set = { ...p, ...('note' in p ? { note: p.note || null } : {}), ...nul('paidOn'), ...nul('accountId'), ...nul('fromMonth') };
     this.db.update(debts).set({ ...set, updatedAt: nowIso(), updatedBy: by }).where(eq(debts.id, id)).run();
@@ -475,7 +477,13 @@ export class CycleStore {
       .where(and(eq(cycleEntries.debtId, id), sql`${cycleEntries.state} <> 'excluded'`))
       .get();
     if (used) throw new StoreError('conflict', 'è già in un ciclo: toglila prima dalla programmazione');
-    this.db.delete(debts).where(eq(debts.id, id)).run();
+    // Entries that only remember the row (postponed to it, or taken out of their cycle) forget it:
+    // a reference to a missing row would make their cycle impossible to save. They stay excluded.
+    this.db.transaction((tx) => {
+      tx.update(cycleEntries).set({ postponedDebtId: null }).where(eq(cycleEntries.postponedDebtId, id)).run();
+      tx.update(cycleEntries).set({ debtId: null }).where(eq(cycleEntries.debtId, id)).run();
+      tx.delete(debts).where(eq(debts.id, id)).run();
+    });
   }
 
   listCalendarEvents(): CalendarEvent[] {

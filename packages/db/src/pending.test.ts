@@ -132,6 +132,28 @@ describe('postponing an entry', () => {
   });
 });
 
+describe('deleting a row', () => {
+  it('leaves the cycle that postponed to it still editable', () => {
+    const f = fill();
+    confirmed(f);
+    const { debt } = f.cycles.postponeEntry(MONTH, 'sporadica-1', 'next', BY);
+    f.cycles.deleteDebt(debt.id);
+    const c = f.cycles.reopen(MONTH, BY);
+    const e = c.entries.find((x) => x.id === 'sporadica-1')!;
+    expect(e.state).toBe('excluded');
+    expect(e.postponedDebtId).toBeUndefined();
+    expect(code(() => f.cycles.saveDraft(MONTH, { ...f.draft, entries: c.entries }, BY))).toBe('ok');
+  });
+
+  it('refuses a row on an account that does not exist', () => {
+    const f = fill();
+    const d = { date: '2026-11-01', description: 'Dentista', amountCents: 100 };
+    expect(code(() => f.cycles.createDebt({ ...d, accountId: 'nessuno' }, BY))).toBe('invalid');
+    const ok = f.cycles.createDebt(d, BY);
+    expect(code(() => f.cycles.updateDebt(ok.id, { accountId: 'nessuno' }, BY))).toBe('invalid');
+  });
+});
+
 describe('updating during the cycle', () => {
   it('keeps the transfers to do until the new confirmation, which replaces them', () => {
     const f = fill();

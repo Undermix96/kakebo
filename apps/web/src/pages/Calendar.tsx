@@ -57,11 +57,12 @@ export function CalendarPage() {
             items: catalog.data.items,
             events: events.data,
             debts: debts.data,
+            today,
             cycles: cycles.data,
             cycleEndDay: catalog.data.settings.cycleEndDay,
           })
         : null,
-    [catalog.data, events.data, debts.data, cycles.data, year],
+    [catalog.data, events.data, debts.data, cycles.data, year, today],
   );
 
   const failed = catalog.error ?? events.error ?? debts.error ?? cycles.error;

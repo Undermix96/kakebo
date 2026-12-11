@@ -236,8 +236,14 @@ function useListMutation<V, R>(key: string, fn: (v: V) => Promise<Response>) {
 }
 
 export const useCreateDebt = () => useListMutation<DebtCreate, Debt>('debts', (json) => client.api.debts.$post({ json }));
-export const useDeleteDebt = () =>
-  useListMutation<string, { ok: true }>('debts', (id) => client.api.debts[':id'].$delete({ param: { id } }));
+/** Deleting a row also makes the cycles that remembered it forget it. */
+export function useDeleteDebt() {
+  const qc = useQueryClient();
+  return useMutation<{ ok: true }, ApiError, string>({
+    mutationFn: (id) => unwrap(client.api.debts[':id'].$delete({ param: { id } })),
+    onSettled: () => Promise.all([qc.invalidateQueries({ queryKey: ['debts'] }), qc.invalidateQueries({ queryKey: ['cycles'] })]),
+  });
+}
 
 /** Editing a debt is optimistic, so "segna come saldato" stamps at once. */
 export function useUpdateDebt() {

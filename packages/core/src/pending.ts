@@ -39,14 +39,16 @@ export interface DebtState {
  * the cycle) or once its cycle is over, unless it was postponed again (then it
  * is excluded and does not count).
  */
-export function linkPaidOn(e: CycleEntry, cycle: Pick<CycleRecord, 'endsOn'>, today: ISODate): ISODate | null {
+export function linkPaidOn(e: CycleEntry, cycle: Pick<CycleRecord, 'endsOn' | 'status'>, today: ISODate): ISODate | null {
   if (e.state === 'excluded') return null;
-  if (e.byTransfer) return e.paidOn ?? null;
+  // "Already in the balance" says it happened, also for a transfer with no stamp.
+  if (e.byTransfer) return e.paidOn ?? (e.state === 'included_in_balance' ? e.date : null);
   if (e.state === 'included_in_balance') return e.date;
-  return cycle.endsOn < today ? e.date : null;
+  // A draft never confirmed pays nothing by merely getting old.
+  return cycle.status === 'confirmed' && cycle.endsOn < today ? e.date : null;
 }
 
-export function debtState(debt: Debt, cycles: CycleRecord[], today: ISODate): DebtState {
+export function debtState(debt: Debt, cycles: Pick<CycleRecord, 'month' | 'endsOn' | 'status' | 'entries'>[], today: ISODate): DebtState {
   const scheduled: DebtLink[] = [];
   const paid: DebtLink[] = [];
   for (const c of cycles) {
@@ -75,6 +77,8 @@ export interface PendingProposal {
   state: DebtState;
   /** A sporadic expense meant for this month (or earlier): proposed already ticked. */
   due: boolean;
+  /** What to bring in: what is left, or only the installment that was postponed to this month. */
+  proposedCents: Cents;
 }
 
 /**
@@ -87,8 +91,23 @@ export function pendingForCycle(debts: Debt[], cycles: CycleRecord[], month: Yea
   return debts
     .map((debt) => ({ debt, state: debtState(debt, others, today) }))
     .filter((p) => p.state.remainingCents > 0)
-    .map((p) => ({ ...p, due: p.debt.kind === 'planned' && p.debt.fromMonth != null && p.debt.fromMonth <= month }))
+    .map((p) => ({
+      ...p,
+      due: p.debt.kind === 'planned' && p.debt.fromMonth != null && p.debt.fromMonth <= month,
+      proposedCents: Math.min(postponedInstallment(p.debt, others) ?? p.state.remainingCents, p.state.remainingCents),
+    }))
     .sort((a, b) => Number(b.due) - Number(a.due) || (a.debt.date < b.debt.date ? -1 : a.debt.date > b.debt.date ? 1 : 0));
+}
+
+/** Amount of the installment postponed to the month the row is now meant for, if that is why it is there. */
+function postponedInstallment(debt: Debt, cycles: Pick<CycleRecord, 'month' | 'entries'>[]): Cents | null {
+  const meant = debt.fromMonth;
+  if (!meant) return null;
+  // Once a cycle from that month on has taken the row, the postponement is dealt with.
+  if (cycles.some((c) => c.month >= meant && c.entries.some((x) => x.debtId === debt.id && x.state !== 'excluded'))) return null;
+  const from = cycles.find((c) => addMonths(c.month, 1) === meant);
+  const e = from?.entries.find((x) => x.debtId === debt.id && x.postponedDebtId === debt.id);
+  return e?.amountCents ?? null;
 }
 
 // ---------- postponing ----------
@@ -106,6 +125,7 @@ export function postponeIssue(e: CycleEntry): string | null {
   if (e.state !== 'pending') return 'si rimanda solo una voce ancora da pagare';
   if (e.paidOn) return 'questa spesa è già timbrata come pagata';
   if (e.amountCents == null) return 'manca l’importo: scrivilo prima di rimandarla';
+  if (e.amountCents <= 0) return 'una spesa a zero non si rimanda';
   return null;
 }
 
