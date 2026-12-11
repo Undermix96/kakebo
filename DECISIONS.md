@@ -30,24 +30,24 @@ Source: H §2, §9.
 ## D4 — The API always verifies the Access JWT (2026-11-09)
 Decision: The API verifies the Access JWT (`Cf-Access-Jwt-Assertion`) on every request except `/healthz`, and answers 403 without a valid one.
 Why: Defense in depth against tunnel or Access misconfiguration.
-Alternatives rejected: Trusting the tunnel alone: a single misconfiguration would expose the data.
+Alternatives rejected: not recorded.
 Source: H §2, §9.
 
 ## D5 — Stack: TypeScript monorepo (2026-11-09)
 Decision: TypeScript everywhere ("option A") in a pnpm workspaces monorepo. API on Hono and Node (current active LTS). SQLite in WAL mode with Drizzle ORM (better-sqlite3). Web on React + Vite + TanStack Query + Tailwind, with the UI from a Claude Design project. Mobile later with Expo / React Native, reusing `packages/core` and the typed Hono client.
-Why: One language shares the engine and types across API, web and mobile. Two users do not need more than SQLite.
+Why: Two users: SQLite is enough. Mobile reuses `packages/core` and the typed Hono client.
 Alternatives rejected: not recorded.
 Source: H §2.
 
 ## D6 — Public repository with no real data, MIT licence (2026-11-10)
 Decision: The GitHub repository is public. It contains no real data and no secrets; real data lives only in the container database and the gitignored `private/` folder. Licence MIT under the handle `Undermix96`, with no real names.
-Why: The code can be shared, while the family's financial data stays private.
+Why: not recorded.
 Alternatives rejected: not recorded.
 Source: H §2, §14.
 
 ## D7 — Money as integer cents (2026-11-09)
 Decision: Every amount is an integer number of cents, never a float.
-Why: The old spreadsheet showed float errors such as `1107.9800000000002`.
+Why: The old spreadsheet showed floating-point rounding errors.
 Alternatives rejected: Floats: rounding errors.
 Source: H §2.
 
@@ -89,13 +89,13 @@ Source: H §2.
 
 ## D14 — GitHub over SSH only (2026-11-10)
 Decision: The repository `Undermix96/kakebo` is accessed only over SSH, never with an HTTPS remote. `gh` is used only for API work (starting workflows, releases).
-Why: Owner's convention.
+Why: not recorded.
 Alternatives rejected: HTTPS remotes.
 Source: H §2, §14.
 
 ## D15 — Pre-commit guard for private files and secrets (2026-11-10)
 Decision: The local hook `.githooks/pre-commit` (enabled by `pnpm install`) blocks private files (`private/`, `HANDOFF.md`, spreadsheets, `.env`) even when added with `git add -f`, and secrets found by gitleaks. Without gitleaks installed it still blocks. CI runs gitleaks and Dependabot.
-Why: The repo is public (D6). A mistaken commit of real data would be hard to undo.
+Why: The repo is public (D6).
 Alternatives rejected: not recorded.
 Source: H §2.
 
@@ -125,7 +125,7 @@ Source: H §2.
 
 ## D20 — Catalog import from a JSON file in the app (2026-11-10)
 Decision: The initial catalog is imported from a JSON file (`catalogImportSchema`) uploaded from the app (Settings or the empty start page). The app shows a summary before writing, and only into an empty database. The spreadsheet import remains only for history.
-Why: The owner reviews what will be written, and real data never passes through the repo.
+Why: not recorded.
 Alternatives rejected: not recorded.
 Source: H §2.
 
@@ -155,7 +155,7 @@ Source: H §2, §9, §14.
 
 ## D25 — Replaying confirmed cycles and stamping transfers between accounts (2026-11-10)
 Decision: The projection is never stored: `planStoredCycle` recomputes it for a saved cycle. A confirmed cycle replays only its own transfers (`planCycle` with `suggest: false`). A transfer between accounts stamped late counts from the stamp day; one stamped early stays on its planned day.
-Why: Derived data is recomputed, not stored. A confirmed plan must not change by itself.
+Why: not recorded.
 Alternatives rejected: Counting early-stamped transfers from the stamp day: left as is when the question came up again for phase 5c (2026-11-24).
 Source: H §16 (2026-11-10), §14.
 
