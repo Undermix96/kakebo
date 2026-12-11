@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { testClient } from 'hono/testing';
 import { CatalogStore, CycleStore, openDatabase } from '@kakebo/db';
 import example from '../../../packages/db/fixtures/catalog.example.json' with { type: 'json' };
@@ -246,7 +246,12 @@ describe('reminders API', () => {
 
 // §13 phase 5c: expenses paid by a transfer, stamped from Oggi.
 describe('stamping an expense paid by a transfer', () => {
+  afterEach(() => vi.useRealTimers());
+
   it('stamps an entry of a confirmed cycle, by id with "@", and records the identity', async () => {
+    // The cycle below must still be running for the catalog flag to reach it.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-20T10:00:00Z'));
     const { json, app, sqlite } = setup();
     await json('POST', '/api/import/catalog', example);
     const catalog = (await (await app.request('/api/catalog')).json()) as { accounts: { id: string }[]; items: { id: string; name: string }[] };
