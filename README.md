@@ -53,17 +53,28 @@ Il formato del file del catalogo è in `packages/db/fixtures/catalog.example.jso
 
 Il rito del mese è in `/programmazione`, in quattro passi: **saldi** (con la data di ciascuno) → **già successo?** (le voci datate prima del saldo, più i movimenti aggiunti a mano) → **voci del ciclo** (importi proposti, sporadiche, "non questo mese") → **risultato** (bonifici da timbrare 済, proiezione giorno per giorno con e senza bonifici, registro, resto). Ogni passo salva una bozza sul server, così si può riprendere da un altro dispositivo. Alla conferma gli importi usati per le voci "proponi l'ultimo" diventano la proposta del mese dopo.
 
-La proiezione non è salvata: si ricalcola sempre col motore dai saldi, dalle voci e dai bonifici del ciclo. *Oggi* mostra il ciclo in corso (bonifici da timbrare, prossimi 14 giorni, conti, debiti scaduti); *Storico* i cicli confermati, in sola lettura.
+La proiezione non è salvata: si ricalcola sempre col motore dai saldi, dalle voci e dai bonifici del ciclo. *Oggi* mostra il ciclo in corso (bonifici da timbrare, prossimi 14 giorni, conti, promemoria di *In sospeso*); *Storico* i cicli confermati, in sola lettura.
+
+- **Aggiornamento a metà mese**: *Aggiorna la programmazione* riapre il ciclo e riparte dai saldi di oggi (al passo 2 si segnano bonifici e addebiti già avvenuti); *Ricalcola i bonifici* riapre solo il risultato. Finché il ciclo riaperto non è confermato, *Oggi* mostra solo l'avviso. Un bonifico timbrato che è già in un saldo più recente non viene contato due volte.
+- **Rimandare**: una spesa si può spostare al mese dopo o in *In sospeso*, anche a ciclo confermato (le buste no).
+- **Dal mese scorso** (passo 3): le spese con bonifico non timbrate vanno decise (fatta, nel nuovo mese, in sospeso, ignora); un addebito saltato si può riportare.
+- **In sospeso** (ex *Debiti*): debiti, spese sporadiche da programmare e voci rimandate, richiamabili al passo 3 anche in parte. Lo stato (aperta, programmata, saldata) si ricava dai cicli: con bonifico fa fede il timbro; un addebito diretto è saldato se segnato durante un aggiornamento, altrimenti a fine ciclo.
+
+Limiti noti: ricaricando la pagina al passo 1 di un aggiornamento si riparte dal passo 3 con i saldi vecchi (*Indietro* per tornare ai saldi).
 
 | Metodo | Percorso | |
 | --- | --- | --- |
 | GET | `/cycles`, `/cycles/:mese` | cicli (il più recente prima) con saldi, voci e bonifici |
 | PUT | `/cycles/:mese` | salva la bozza dei passi (saldi e voci) |
 | POST | `/cycles/:mese/confirm` | conferma con i bonifici; i timbri già dati restano |
-| POST | `/cycles/:mese/reopen` | riapre un ciclo confermato (i bonifici non timbrati si ricalcolano) |
+| POST | `/cycles/:mese/reopen` | riapre un ciclo confermato (i bonifici da fare restano fino alla nuova conferma, che li sostituisce) |
 | DELETE | `/cycles/:mese` | scarta una bozza |
-| PATCH | `/transfers/:id` | timbra un bonifico (`doneOn`) o toglie il timbro |
-| GET | `/debts`, `/calendar-events` | debiti e date del calendario |
+| PATCH | `/cycles/:mese/entries/:id` | timbra un'uscita pagata con bonifico (`paidOn`) o toglie il timbro |
+| POST | `/cycles/:mese/entries/:id/postpone` | rimanda una spesa (`to`: `next` mese dopo, `debts` in sospeso) |
+| POST | `/cycles/:mese/entries/:id/ignore` | ignora, o non più, una spesa non timbrata (`ignored`) |
+| PATCH | `/transfers/:id` | timbra un bonifico (`doneOn`), toglie il timbro o lo segna già nel saldo (`inBalance`) |
+| GET / POST / PATCH / DELETE | `/debts`, `/debts/:id` | righe di *In sospeso* (`kind`, `accountId`, `fromMonth`, `byTransfer`) |
+| GET / POST / PATCH / DELETE | `/calendar-events`, `/calendar-events/:id` | date del calendario |
 | POST | `/import/history` | storico dal vecchio Excel (tutto o niente, mesi non ancora presenti) |
 
 Lo storico si prepara con `pnpm --filter @kakebo/import-xlsx start` (vedi `tools/import-xlsx/README.md`) e si carica da *Impostazioni* → *Storico*, dopo aver letto il report di riconciliazione.
