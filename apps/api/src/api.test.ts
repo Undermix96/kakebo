@@ -304,3 +304,64 @@ describe('stamping an expense paid by a transfer', () => {
     expect((await json('PATCH', `/api/items/${spesa.id}`, { byTransfer: true })).status).toBe(422);
   });
 });
+
+describe('postponing, "In sospeso" and the update during the cycle', () => {
+  async function confirmedCycle() {
+    const s = setup();
+    await s.json('POST', '/api/import/catalog', example);
+    const catalog = (await (await s.app.request('/api/catalog')).json()) as { accounts: { id: string }[] };
+    const blu = catalog.accounts[0]!.id;
+    const balances = catalog.accounts.map((a) => ({ accountId: a.id, amountCents: 0, asOf: '2026-11-10' }));
+    const entry = { id: 'gomme', name: 'Gomme', kind: 'expense', accountId: blu, date: '2026-11-25', amountCents: 40000, state: 'pending', origin: 'sporadic' };
+    const draft = { plannedOn: '2026-11-10', endsOn: '2026-12-10', balances, entries: [entry] };
+    expect((await s.json('PUT', '/api/cycles/2026-11', draft)).status).toBe(200);
+    const transfer = { fromAccountId: catalog.accounts[1]!.id, toAccountId: blu, amountCents: 40000, date: '2026-11-10', dueDate: '2026-11-24' };
+    expect((await s.json('POST', '/api/cycles/2026-11/confirm', { transfers: [transfer] })).status).toBe(200);
+    return { ...s, blu };
+  }
+
+  it('postpones an expense to the next cycle and lists it in "In sospeso"', async () => {
+    const { json, app, blu } = await confirmedCycle();
+    expect((await json('POST', '/api/cycles/2026-11/entries/gomme/postpone', { to: 'later' })).status).toBe(422);
+    const res = await json('POST', '/api/cycles/2026-11/entries/gomme/postpone', { to: 'next' });
+    expect(res.status).toBe(200);
+    const { cycle, debt } = await res.json();
+    expect(cycle.entries[0]).toMatchObject({ state: 'excluded', postponedDebtId: debt.id });
+    expect(debt).toMatchObject({ kind: 'planned', fromMonth: '2026-12', accountId: blu, sourceMonth: '2026-11', sourceEntryId: 'gomme' });
+    const debts = await (await app.request('/api/debts')).json();
+    expect(debts).toHaveLength(1);
+    expect((await json('POST', '/api/cycles/2026-11/entries/gomme/postpone', { to: 'debts' })).status).toBe(422);
+    expect((await json('POST', '/api/cycles/2026-11/entries/nessuna/postpone', { to: 'debts' })).status).toBe(404);
+  });
+
+  it('ignores an entry and flags a transfer as in the balance', async () => {
+    const { json, app } = await confirmedCycle();
+    const ignored = await json('POST', '/api/cycles/2026-11/entries/gomme/ignore', { ignored: true });
+    expect(ignored.status).toBe(200);
+    expect((await ignored.json()).entries[0].ignored).toBe(true);
+    const cycles = await (await app.request('/api/cycles')).json();
+    const id = (cycles as { transfers: { id: string }[] }[])[0]!.transfers[0]!.id;
+    expect((await json('PATCH', `/api/transfers/${id}`, {})).status).toBe(422);
+    const res = await json('PATCH', `/api/transfers/${id}`, { doneOn: '2026-11-12', inBalance: true });
+    expect(res.status).toBe(200);
+    expect((await res.json()).transfers[0]).toMatchObject({ doneOn: '2026-11-12', inBalance: true });
+  });
+
+  it('keeps the transfers to do on reopening, for the update to ask about them', async () => {
+    const { json } = await confirmedCycle();
+    const res = await json('POST', '/api/cycles/2026-11/reopen');
+    const cycle = await res.json();
+    expect(cycle.status).toBe('draft');
+    expect(cycle.transfers).toHaveLength(1);
+    // A reopened cycle without stamps can still be thrown away.
+    expect((await json('DELETE', '/api/cycles/2026-11')).status).toBe(200);
+  });
+
+  it('creates a sporadic expense to plan with its month and account', async () => {
+    const { json, blu } = await confirmedCycle();
+    const res = await json('POST', '/api/debts', { date: '2026-12-01', description: 'Bollo', amountCents: 20000, kind: 'planned', fromMonth: '2027-02', accountId: blu, byTransfer: true });
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ kind: 'planned', fromMonth: '2027-02', byTransfer: true });
+    expect((await json('POST', '/api/debts', { date: '2026-12-01', description: 'Bollo', amountCents: 20000, fromMonth: 'febbraio' })).status).toBe(422);
+  });
+});
