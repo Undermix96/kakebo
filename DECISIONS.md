@@ -1,0 +1,207 @@
+# Decisions
+
+Durable architectural and technical decisions for kakebo, newest at the bottom. Each entry gives the "why".
+
+Where the rest lives:
+- Work state (phases, next step, diary, open questions): the Heph project `kakebo`.
+- Full specification: the private handoff document (not in this public repo). Some decisions there contain real personal data and are summarized here without it. "Source" lines cite its sections (H §n).
+- Setup and commands: `README.md`.
+
+Entries D1–D32 were imported on 2026-12-11 from the private handoff (§2, §13, §16) at commit `61bfcac`. Dates are the dates recorded there. Entries without a recorded date come from the requirements document of 2026-11-09. "Alternatives rejected" says "not recorded" when the source did not name any.
+
+## D1 — Self-hosted with Docker behind Cloudflare Tunnel (2026-11-09)
+Decision: The app runs self-hosted in Docker in the owner's homelab. It is exposed through the existing Cloudflare Tunnel, which only needs the new hostnames.
+Why: The owner already runs a homelab and a configured Cloudflare Tunnel.
+Alternatives rejected: Supabase: excluded (no reason recorded).
+Source: H §2.
+
+## D2 — Web authentication by Cloudflare Access, no login in the app (2026-11-09)
+Decision: The web app has no login of its own. Cloudflare Access protects it with a policy on the two users' email addresses (one-time code by email).
+Why: not recorded beyond the requirement "no login in the app".
+Alternatives rejected: not recorded.
+Source: H §1, §2.
+
+## D3 — Native apps authenticate with Access Service Auth (2026-11-09)
+Decision: Native apps use Cloudflare Access Service Auth, with one revocable service token per device.
+Why: The owner's choice; a token per device can be revoked.
+Alternatives rejected: An API key managed in-house: rejected by the owner.
+Source: H §2, §9.
+
+## D4 — The API always verifies the Access JWT (2026-11-09)
+Decision: The API verifies the Access JWT (`Cf-Access-Jwt-Assertion`) on every request except `/healthz`, and answers 403 without a valid one.
+Why: Defense in depth against tunnel or Access misconfiguration.
+Alternatives rejected: Trusting the tunnel alone: a single misconfiguration would expose the data.
+Source: H §2, §9.
+
+## D5 — Stack: TypeScript monorepo (2026-11-09)
+Decision: TypeScript everywhere ("option A") in a pnpm workspaces monorepo. API on Hono and Node (current active LTS). SQLite in WAL mode with Drizzle ORM (better-sqlite3). Web on React + Vite + TanStack Query + Tailwind, with the UI from a Claude Design project. Mobile later with Expo / React Native, reusing `packages/core` and the typed Hono client.
+Why: One language shares the engine and types across API, web and mobile. Two users do not need more than SQLite.
+Alternatives rejected: not recorded.
+Source: H §2.
+
+## D6 — Public repository with no real data, MIT licence (2026-11-10)
+Decision: The GitHub repository is public. It contains no real data and no secrets; real data lives only in the container database and the gitignored `private/` folder. Licence MIT under the handle `Undermix96`, with no real names.
+Why: The code can be shared, while the family's financial data stays private.
+Alternatives rejected: not recorded.
+Source: H §2, §14.
+
+## D7 — Money as integer cents (2026-11-09)
+Decision: Every amount is an integer number of cents, never a float.
+Why: The old spreadsheet showed float errors such as `1107.9800000000002`.
+Alternatives rejected: Floats: rounding errors.
+Source: H §2.
+
+## D8 — UI in Italian, code in English (2026-11-09)
+Decision: The UI is in Italian. Code, identifiers and commit messages are in English.
+Why: not recorded.
+Alternatives rejected: not recorded.
+Source: H §2.
+
+## D9 — Runtime and tool versions, single-file API bundle (2026-11-10)
+Decision: Node 26 (active LTS in November 2026), pnpm 12, TypeScript 7, Vitest 5, Vite 8, React 19, Hono 4. The API is bundled with esbuild into one file, so the image carries no `node_modules` for it.
+Why: Current LTS versions and a small image.
+Alternatives rejected: not recorded.
+Source: H §2.
+
+## D10 — Hostnames (2026-11-10)
+Decision: Web on `kakebo.undermix.it`. Native-app API (phase 6) on `kakebo-api.undermix.it`. Both point to the same container.
+Why: Cloudflare's Universal SSL certificate covers only `*.undermix.it`, so a second-level subdomain would not get a certificate.
+Alternatives rejected: `api.kakebo.undermix.it`: not covered by Universal SSL.
+Source: H §2, §9.
+
+## D11 — cloudflared reaches the container over the LAN (2026-11-10)
+Decision: `cloudflared` runs on another machine in the LAN and shares no Docker network with the app. The container publishes one port in the LAN (`KAKEBO_BIND`/`KAKEBO_PORT`, default `0.0.0.0:8080`). Recommended: bind to the LAN IP and firewall the port to the `cloudflared` machine.
+Why: That is how the existing tunnel is organized. The LAN port does not bypass authentication, since everything except `/healthz` requires the JWT (D4).
+Alternatives rejected: No published port on a shared Docker network: not possible with this setup.
+Source: H §2, §9.
+
+## D12 — Portainer deploy with explicit environment variables (2026-11-10)
+Decision: On Portainer the variables go in the stack's Environment variables and are passed explicitly under `environment:` in the compose file. With the CLI the `.env` next to the compose file is used.
+Why: Portainer did not load `env_file`.
+Alternatives rejected: `env_file`: not loaded by Portainer.
+Source: H §2.
+
+## D13 — Image and release (2026-11-10)
+Decision: The image is published to GHCR `ghcr.io/undermix96/kakebo` with the tag `YYYY.MM.DD-b<N>` (Europe/Rome date, N a global counter) plus `latest`. Builds run only manually (workflow *Build image and release*), and each build creates a GitHub release listing the commits since the previous one.
+Why: not recorded.
+Alternatives rejected: not recorded.
+Source: H §2.
+
+## D14 — GitHub over SSH only (2026-11-10)
+Decision: The repository `Undermix96/kakebo` is accessed only over SSH, never with an HTTPS remote. `gh` is used only for API work (starting workflows, releases).
+Why: Owner's convention.
+Alternatives rejected: HTTPS remotes.
+Source: H §2, §14.
+
+## D15 — Pre-commit guard for private files and secrets (2026-11-10)
+Decision: The local hook `.githooks/pre-commit` (enabled by `pnpm install`) blocks private files (`private/`, `HANDOFF.md`, spreadsheets, `.env`) even when added with `git add -f`, and secrets found by gitleaks. Without gitleaks installed it still blocks. CI runs gitleaks and Dependabot.
+Why: The repo is public (D6). A mistaken commit of real data would be hard to undo.
+Alternatives rejected: not recorded.
+Source: H §2.
+
+## D16 — Safety margin 0 and no rounding of transfers (2026-11-10)
+Decision: The safety margin is 0 for every account and transfers are not rounded. Rounding to 1/5/10 € stays available as a setting.
+Why: Approved by the owner.
+Alternatives rejected: not recorded.
+Source: H §2, §14.
+
+## D17 — Transfers are due the day before (2026-11-10)
+Decision: A transfer must be made by the day before the expense it covers (`leadDays = 1`). If the source account gets the money only on the same day, the engine proposes the same day.
+Why: Approved by the owner.
+Alternatives rejected: not recorded.
+Source: H §2, §14.
+
+## D18 — Catalog items without a day fall on the 1st (2026-11-10)
+Decision: When planning, a catalog item without a day (e.g. car taxes) falls on the 1st of its month, the prudent choice, and is flagged with `missing_day`.
+Why: Approved by the owner; the 1st is the prudent choice.
+Alternatives rejected: not recorded. For the calendar view see D32.
+Source: H §2, §14.
+
+## D19 — better-sqlite3 outside the bundle (2026-11-10)
+Decision: `better-sqlite3` (a native addon) stays out of the esbuild bundle. The image carries only its JS and the Linux glibc prebuilds (x64/arm64) in `/app/node_modules`, plus the migrations in `/app/migrations` (`MIGRATIONS_DIR`).
+Why: Native addons cannot be bundled.
+Alternatives rejected: not recorded.
+Source: H §2.
+
+## D20 — Catalog import from a JSON file in the app (2026-11-10)
+Decision: The initial catalog is imported from a JSON file (`catalogImportSchema`) uploaded from the app (Settings or the empty start page). The app shows a summary before writing, and only into an empty database. The spreadsheet import remains only for history.
+Why: The owner reviews what will be written, and real data never passes through the repo.
+Alternatives rejected: not recorded.
+Source: H §2.
+
+## D21 — Account colours as palette keys (2026-11-10)
+Decision: Each account has `color` (a palette key, three variants per account as in the design) and `shape` (square/diamond/circle/bar). The real colours live only in `theme.css`. Light/dark theme is a per-device preference (localStorage).
+Why: not recorded.
+Alternatives rejected: not recorded.
+Source: H §2.
+
+## D22 — A single envelope (2026-11-11)
+Decision: There is only one envelope: the groceries-and-pharmacy expense on its own account. Spends that belong to it are entered one by one (day, account, amount, name) and reduce the transfer towards that account. The account a spend was paid from does not change the calculation. No other envelope and no budget per category.
+Why: It came from the first real planning: spends already made inside the envelope had to be removed from the transfer by hand.
+Alternatives rejected: Budgets per category or more envelopes: not requested; leftover money goes to the leftover account.
+Source: H §2, §7, §15.
+
+## D23 — Any expense can be paid by a transfer and stamped (2026-11-24)
+Decision: Any expense (from the catalog or sporadic; not incomes, the envelope, spends of the envelope or past movements) can be marked "paid by transfer". The flag lives in the catalog (`by_transfer`), is copied into the cycle entry, and can be changed at step 3. Changing it in the catalog also applies to unstamped entries of cycles not yet finished. The stamp (`paid_on`) defaults to today and can be set from the balance date to the end of the cycle (a future day = a scheduled transfer). The expense counts from the stamp day, early or late. Transfers between accounts keep the phase 4 rule (D25).
+Why: A transfer due on the 20th but made on the 15th left wrong balances between the 15th and the 20th.
+Alternatives rejected: Aligning transfers between accounts to the new rule: kept as they are for now (owner's answer, 2026-11-24).
+Source: H §2, §7, §14.
+
+## D24 — Nightly database snapshot (2026-11-10)
+Decision: Every night the app writes a consistent copy of the database with `VACUUM INTO` to `/data/backup/kakebo-YYYY-MM-DD.db` (Europe/Rome date) and keeps the last 7. It snapshots at startup and then checks every hour, writing one if today's is missing. Before migrations at startup it writes the same copy with the prefix `pre-migration-`, but only if the database already exists and there are migrations to apply. The volume backup tool (Backrest/restic, set up by the owner) saves the named volume `kakebo-data`. Restore: stop the container, put the snapshot back as `/data/kakebo.db` (deleting `-wal`/`-shm`), restart.
+Why: In WAL mode the live file must never be copied hot, because recent data sits in `-wal`.
+Alternatives rejected: A bind mount: the volume stays a named volume.
+Source: H §2, §9, §14.
+
+## D25 — Replaying confirmed cycles and stamping transfers between accounts (2026-11-10)
+Decision: The projection is never stored: `planStoredCycle` recomputes it for a saved cycle. A confirmed cycle replays only its own transfers (`planCycle` with `suggest: false`). A transfer between accounts stamped late counts from the stamp day; one stamped early stays on its planned day.
+Why: Derived data is recomputed, not stored. A confirmed plan must not change by itself.
+Alternatives rejected: Counting early-stamped transfers from the stamp day: left as is when the question came up again for phase 5c (2026-11-24).
+Source: H §16 (2026-11-10), §14.
+
+## D26 — Schema changes in production: ADD COLUMN only (2026-11-24)
+Decision: Since the app is in production, schema changes add only new columns with a default (`ADD COLUMN`), applied automatically at startup after the `pre-migration-*` copy. No manual data migration. Existing cycles, entries and import files stay valid and give exactly the same numbers as before until a new feature is used.
+Why: Real data must not change or need manual fixes.
+Alternatives rejected: not recorded. See also D31.
+Source: H §13 (phase 5c).
+
+## D27 — Phase 5b released one build per point (2026-11-11)
+Decision: Phase 5b shipped one build after each of its three points. The owner then asked for the whole phase to be developed autonomously: the three builds came out in a row and the owner verified at the end.
+Why: not recorded.
+Alternatives rejected: not recorded.
+Source: H §13 (phase 5b).
+
+## D28 — No history import from the spreadsheet (2026-11-10)
+Decision: The app starts from the current cycle. The September–November history is not imported from the old spreadsheet. Calendar dates (birthdays, anniversaries) and debts are entered by hand from the app. `tools/import-xlsx` stays in the repo but was never run on the real file.
+Why: The owner's choice: start from the current cycle.
+Alternatives rejected: Importing three months of history: skipped.
+Source: H §13 (phase 4), §16.
+
+## D29 — Transfer algorithm: greedy cover plus bridge fallback (2026-11-10)
+Decision: Suggested transfers come from the greedy chronological "cover" (sources that can give for the whole cycle) with a "bridge" fallback (a loan from an account that has the money today and takes it back later). With the fallback the strong invariant holds: if the day's total is at least the sum of the margins, no account is below its margin.
+Why: Fewest transfers, never leaving a source short for its own future expenses, with a solution even when no single source can cover.
+Alternatives rejected: not recorded.
+Source: H §7, §16 (2026-11-10).
+
+## D30 — Planned day stored from phase 5b point 1 (2026-11-11)
+Decision: `plannedDate` (column `cycle_entries.planned_date`, migration `0002_entry_planned_date`) shipped with point 1 (day editable at step 3), not with point 3 as the spec said.
+Why: not recorded (point 1 shows "era il 20 nov" and restores the planned day).
+Alternatives rejected: not recorded.
+Source: H §13 (phase 5b).
+
+## D31 — "Envelope only for expenses" enforced in code, not with a CHECK (2026-11-11)
+Decision: The rule that only expenses can be envelopes is enforced in the Zod schemas and in `CatalogStore`, not with a database CHECK constraint.
+Why: Drizzle would have rebuilt the `recurring_items` table to add a CHECK, which conflicts with D26.
+Alternatives rejected: A CHECK constraint: it would rebuild the table.
+Source: H §13 (phase 5b).
+
+## D32 — Calendar shows items without a day "in the month" (2026-11-10)
+Decision: In the calendar, catalog items without a day are shown "nel mese" (in the month), not on the 1st. Planning still uses the 1st (D18).
+Why: not recorded.
+Alternatives rejected: not recorded.
+Source: H §16 (2026-11-10).
+
+## D33 — Work state moved to Heph (2026-12-11)
+Decision: Phases, tasks, next step, diary and open questions are tracked in the Heph project `kakebo`. The private handoff keeps the specification (with a new §17 of implementation rules). Durable decisions live in this file. Imported from the private handoff and plan at commit `61bfcac`; a full copy of the handoff as it was is kept privately.
+Why: One place for work state, as in the owner's other projects. Spec and decisions stay versioned or private as before.
+Alternatives rejected: Keeping file-based tracking (legacy mode): the owner chose to migrate.

@@ -113,6 +113,12 @@ L'app è pubblicata su `kakebo.undermix.it`. `cloudflared` gira altrove nella LA
 
 I dati stanno in un database SQLite nel volume `kakebo-data` (`/data` nel container). Ogni notte l'app ne scrive una copia coerente (`VACUUM INTO`) in `/data/backup/kakebo-AAAA-MM-GG.db` e tiene le ultime 7; fa la stessa copia anche prima di ogni migrazione. È quella cartella che va salvata con il proprio strumento di backup dei volumi (es. Backrest/restic): il file vivo, in modalità WAL, non va copiato a caldo. Per ripristinare: fermare il container, rimettere la copia come `/data/kakebo.db` (eliminando eventuali `-wal`/`-shm`) e riavviare.
 
+## Documentazione
+
+- `DECISIONS.md`: decisioni tecniche durevoli (D1…).
+- `tools/import-xlsx/README.md`: import dello storico dal vecchio Excel.
+- Lo stato del lavoro (fasi, prossimo passo, diario) è tracciato fuori dal repo, in Heph; la specifica completa è privata.
+
 ## Licenza
 
 [MIT](LICENSE)

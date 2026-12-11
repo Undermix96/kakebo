@@ -1,8 +1,17 @@
 # kakebo — note per chi sviluppa (anche agenti)
 
-- **Fonte di verità del progetto**: `private/HANDOFF.md` (non versionato). Lì ci sono requisiti, decisioni prese, motore di calcolo, modello dati, fasi e punti aperti. In caso di conflitto vale quel file.
-- Design UI: `private/design/project/*.dc.html` (direzione scelta: "Il quaderno"). Token già riportati in `apps/web/src/theme.css`: tienili lì, niente hex sparsi nei componenti. Tailwind 4 emette solo le variabili di tema usate dalle utility: per i colori scelti a runtime (palette dei conti) usare le variabili `--k-*` di `:root`.
-- Piano leggibile: `private/PIANO-APP.md`.
+## Sources of truth
+
+| Source | Contents | When to read | When to update |
+| --- | --- | --- | --- |
+| Heph project `kakebo` | Roadmap (phases, tasks), next step, diary, open questions, status | At session start (injected by the heph plugin) | After meaningful work; tasks when done |
+| `private/HANDOFF.md` (not versioned) | Spec: requirements, decisions with real data (§2), engine (§7), data model (§8), phase definitions and criteria (§13), implementation rules (§17). Wins over other docs | Before changing a component | When the spec changes |
+| `DECISIONS.md` | Durable technical decisions (D1…), without real data | Before reopening a choice | One entry per new decision |
+| `private/design/project/*.dc.html` | UI design (chosen direction: "Il quaderno") | Before UI work | Never by hand |
+| `private/PIANO-APP.md` | Readable plan (Italian) | For an overview | When the plan changes |
+
+- Design tokens already copied to `apps/web/src/theme.css`: keep them there, no hex values scattered in components. Tailwind 4 emits only the theme variables used by utilities: for colours chosen at runtime (account palette) use the `--k-*` variables of `:root`.
+- `private/archive/` holds superseded copies (e.g. the handoff before the move to Heph): read only.
 
 ## Regole non negoziabili
 
