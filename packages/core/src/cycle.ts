@@ -157,7 +157,8 @@ export function lastUsedAmounts(catalog: RecurringItem[], entries: CycleEntry[])
   const byId = new Map(catalog.map((i) => [i.id, i]));
   const latest = new Map<Id, CycleEntry>();
   for (const e of entries) {
-    if (!e.recurringItemId || e.amountCents == null || e.state === 'excluded') continue;
+    // An amount taken from "In sospeso" is that one time only, not the next proposal (D39).
+    if (!e.recurringItemId || e.amountCents == null || e.state === 'excluded' || e.debtId) continue;
     if (byId.get(e.recurringItemId)?.amountMode !== 'last') continue;
     const prev = latest.get(e.recurringItemId);
     if (!prev || e.date >= prev.date) latest.set(e.recurringItemId, e);

@@ -204,3 +204,25 @@ describe('updating during the cycle', () => {
     expect(f.cycles.setTransfer(t.id, { doneOn: null }, BY).transfers.find((x) => x.id === t.id)?.inBalance).toBeUndefined();
   });
 });
+
+describe('a row filling a calendar entry with no amount (D39)', () => {
+  it('schedules the row and leaves the catalog amount alone on confirmation', () => {
+    const f = fill();
+    const month = '2026-12';
+    const today = '2026-12-10';
+    const bounds = cycleBounds(month, today);
+    const balances = f.accounts.map((a) => ({ accountId: a.id, amountCents: 100000, asOf: today }));
+    const tax = f.items.find((i) => i.name === 'Tassa rifiuti')!;
+    expect(tax).toMatchObject({ amountMode: 'last', amountCents: null });
+    const d = f.cycles.createDebt({ date: '2026-12-16', description: 'Tassa rifiuti', amountCents: 18750, kind: 'planned', fromMonth: month }, BY);
+    const generated = withDefaultStates(generateCycleEntries(f.items, bounds).entries, balances);
+    const entries = generated.map((e) => (e.recurringItemId === tax.id ? { ...e, amountCents: 18750, debtId: d.id } : e));
+    expect(entries.filter((e) => e.debtId === d.id)).toHaveLength(1);
+    const draft: CycleDraft = { plannedOn: today, endsOn: bounds.end, balances, entries };
+    f.cycles.saveDraft(month, draft, BY);
+    const plan = planCycle({ accounts: f.accounts, balances, entries, today, end: bounds.end });
+    const c = f.cycles.confirm(month, { transfers: plan.transfers }, BY).cycle;
+    expect(debtState(d, [c], today)).toMatchObject({ status: 'scheduled', remainingCents: 0 });
+    expect(f.catalog.listItems().find((i) => i.id === tax.id)?.amountCents).toBeNull();
+  });
+});

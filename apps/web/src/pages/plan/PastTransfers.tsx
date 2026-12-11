@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { type AccountRecord, type ISODate, type StoredTransfer } from '@kakebo/core';
 import { useSetTransferInBalance, useStampTransfer } from '../../api.ts';
-import { Button, ErrorNote, cx, inputClass } from '../../ui/kit.tsx';
+import { Button, ErrorNote, cx, fieldClass } from '../../ui/kit.tsx';
 import { Glyph } from '../../ui/cycle.tsx';
 import { formatDay, money, theDay } from '../../format.ts';
 
@@ -120,7 +120,7 @@ function TransferRow({
             max={today}
             value={day}
             onChange={(e) => setDay(e.target.value)}
-            className={cx(inputClass, 'w-[150px] font-mono text-sm')}
+            className={cx(fieldClass, 'w-[150px] font-mono text-sm')}
           />
           <Button disabled={busy || !day} onClick={() => onStamp(day)} aria-label={`Fatto ${formatDay(day)}`}>
             fatto

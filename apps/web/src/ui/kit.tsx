@@ -105,8 +105,12 @@ export function Field({ label, children, className }: { label: ReactNode; childr
   );
 }
 
-export const inputClass =
-  'h-11 w-full min-w-0 border-0 border-b-[1.5px] border-ink bg-transparent px-0 text-[17px] text-ink outline-offset-2 placeholder:text-ink-2/60';
+/**
+ * A field with no width and no font size, for one sized by the caller (inline in a row).
+ * `cx` only joins classes: adding `w-[150px]` to `inputClass` does not beat its `w-full`.
+ */
+export const fieldClass = 'h-11 min-w-0 border-0 border-b-[1.5px] border-ink bg-transparent px-0 text-ink outline-offset-2 placeholder:text-ink-2/60';
+export const inputClass = cx(fieldClass, 'w-full text-[17px]');
 export const monoInputClass = cx(inputClass, 'font-mono');
 
 /** Handwritten note in vermilion (reminders, hints). */

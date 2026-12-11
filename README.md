@@ -58,7 +58,7 @@ La proiezione non è salvata: si ricalcola sempre col motore dai saldi, dalle vo
 - **Aggiornamento a metà mese**: *Aggiorna la programmazione* riapre il ciclo e riparte dai saldi di oggi (al passo 2 si segnano bonifici e addebiti già avvenuti); *Ricalcola i bonifici* riapre solo il risultato. Finché il ciclo riaperto non è confermato, *Oggi* mostra solo l'avviso. Un bonifico timbrato che è già in un saldo più recente non viene contato due volte.
 - **Rimandare**: una spesa si può spostare al mese dopo o in *In sospeso*, anche a ciclo confermato (le buste no).
 - **Dal mese scorso** (passo 3): le spese con bonifico non timbrate vanno decise (fatta, nel nuovo mese, in sospeso, ignora); un addebito saltato si può riportare.
-- **In sospeso** (ex *Debiti*): debiti, spese sporadiche da programmare e voci rimandate, richiamabili al passo 3 anche in parte. Lo stato (aperta, programmata, saldata) si ricava dai cicli: con bonifico fa fede il timbro; un addebito diretto è saldato se segnato durante un aggiornamento, altrimenti a fine ciclo.
+- **In sospeso** (ex *Debiti*): debiti, spese sporadiche da programmare e voci rimandate, richiamabili al passo 3 anche in parte. Lo stato (aperta, programmata, saldata) si ricava dai cicli: con bonifico fa fede il timbro; un addebito diretto è saldato se segnato durante un aggiornamento, altrimenti a fine ciclo. Al passo 3 sono divise tra *da programmare* e *debiti*; una spesa da programmare può riempire la voce del calendario ancora senza importo (es. una tassa annuale) invece di aggiungere una seconda riga.
 
 Limiti noti: ricaricando la pagina al passo 1 di un aggiornamento si riparte dal passo 3 con i saldi vecchi (*Indietro* per tornare ai saldi).
 

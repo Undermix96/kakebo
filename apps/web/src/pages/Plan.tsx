@@ -11,6 +11,8 @@ import {
   fitLeftover,
   fixedTransfersOf,
   planStoredCycle,
+  catalogSlots,
+  matchingSlot,
   pendingForCycle,
   postponeIssue,
   previousReview,
@@ -19,6 +21,7 @@ import {
   planCycle,
   todayInRome,
   type AccountRecord,
+  type PendingProposal,
   type CycleEntry,
   type CycleRecord,
   type Debt,
@@ -208,6 +211,30 @@ const fromDebt = (d: Debt, accountId: string, amountCents: number, start: ISODat
   ...(d.byTransfer ? { byTransfer: true } : {}),
 });
 
+/** A calendar entry filled by a row of "In sospeso" (D39): paid like the row would be ("con bonifico"). */
+const filled = (e: CycleEntry, d: Debt, amountCents: number): CycleEntry => ({ ...e, amountCents, debtId: d.id, ...(d.byTransfer ? { byTransfer: true } : {}) });
+
+/**
+ * Rows of "In sospeso" meant for this month come in already ticked: in the calendar
+ * entry of the same name still without an amount (D39), else as a line of their own
+ * when their account is known (a row on an account closed meanwhile is ticked by hand).
+ */
+function withDueRows(
+  generated: CycleEntry[],
+  due: PendingProposal[],
+  isEnvelope: (e: CycleEntry) => boolean,
+  accounts: AccountRecord[],
+  bounds: { start: ISODate; end: ISODate },
+): CycleEntry[] {
+  let list = generated;
+  for (const p of due) {
+    const slot = matchingSlot(p.debt, catalogSlots(list, isEnvelope));
+    if (slot) list = list.map((e) => (e.id === slot.id ? filled(e, p.debt, p.proposedCents) : e));
+    else if (accounts.some((a) => a.id === p.debt.accountId)) list = [...list, fromDebt(p.debt, p.debt.accountId!, p.proposedCents, bounds.start, bounds.end)];
+  }
+  return list;
+}
+
 function Wizard({
   month,
   today,
@@ -251,13 +278,13 @@ function Wizard({
       endsOn: bounds.end,
       balances: Object.fromEntries(accounts.map((a) => [a.id, { text: '', asOf: today }])),
       // Expenses of "In sospeso" meant for this month come in already ticked (when their account is known).
-      entries: [
-        ...generateCycleEntries(items, bounds).entries,
-        ...pendingForCycle(debts, cycles, month, today)
-          // A row on an account closed meanwhile is left to be ticked by hand.
-          .filter((p) => p.due && accounts.some((a) => a.id === p.debt.accountId))
-          .map((p) => fromDebt(p.debt, p.debt.accountId!, p.proposedCents, bounds.start, bounds.end)),
-      ],
+      entries: withDueRows(
+        generateCycleEntries(items, bounds).entries,
+        pendingForCycle(debts, cycles, month, today).filter((p) => p.due),
+        (e) => !!e.recurringItemId && !!items.find((i) => i.id === e.recurringItemId)?.envelope,
+        accounts,
+        bounds,
+      ),
       step: 1 as Step,
     };
   });
@@ -375,7 +402,8 @@ function Wizard({
         return { ...e, state: e.date < asOf ? 'included_in_balance' : 'pending' };
       // Paid before the balance date: the transfer is already in the balance (§13 phase 5c).
       if (e.state === 'pending' && asOf && e.paidOn && e.paidOn < asOf) return { ...e, state: 'included_in_balance' };
-      return touched.current.has(e.id) || e.origin !== 'catalog' || e.state === 'excluded' ? e : { ...e, state: defaultEntryState(e, bals) };
+      // A calendar entry filled from "In sospeso" stays as planned, like a line of its own (D39).
+      return touched.current.has(e.id) || e.origin !== 'catalog' || e.debtId || e.state === 'excluded' ? e : { ...e, state: defaultEntryState(e, bals) };
     });
   }
 
@@ -453,7 +481,30 @@ function Wizard({
     setEntries((list) => (list.some((e) => e.debtId === d.id && e.state !== 'excluded') ? list : byDate([...list, entry])));
     setTexts((t) => ({ ...t, [entry.id]: money(amountCents) }));
   };
-  const removeDebt = (debtId: string) => setEntries((list) => list.filter((e) => !(e.debtId === debtId && e.state !== 'excluded')));
+  /** A calendar entry given back by its row: no amount, paid as its catalog item says (D39). */
+  const emptied = (e: CycleEntry): CycleEntry => ({
+    ...e,
+    debtId: null,
+    amountCents: null,
+    byTransfer: !!(e.recurringItemId && itemById.get(e.recurringItemId)?.byTransfer),
+    paidOn: null,
+  });
+  /** A calendar entry with no amount takes the row instead of a second line (D39). */
+  const fillFromDebt = (d: Debt, slotId: string, amountCents: number) => {
+    touched.current.add(slotId);
+    setEntries((list) => list.map((e) => (e.id === slotId ? filled(e, d, amountCents) : e)));
+    setTexts((t) => ({ ...t, [slotId]: money(amountCents) }));
+  };
+  /** Unticked: its own line goes, a calendar entry it filled is left as it was (no amount). */
+  const removeDebt = (debtId: string) => {
+    const given = entries.filter((e) => e.debtId === debtId && e.state !== 'excluded' && e.origin === 'catalog').map((e) => e.id);
+    setEntries((list) =>
+      list
+        .filter((e) => !(e.debtId === debtId && e.state !== 'excluded' && e.origin !== 'catalog'))
+        .map((e) => (given.includes(e.id) ? emptied(e) : e)),
+    );
+    setTexts((t) => ({ ...t, ...Object.fromEntries(given.map((id) => [id, ''])) }));
+  };
   const review = previous ? previousReview(previous, (e) => !!e.recurringItemId && !!itemById.get(e.recurringItemId)?.envelope) : null;
   const undecided = review?.unstamped.length ?? 0;
   /** Paid by a transfer made by hand (§13 phase 5c); turning it off also drops its stamp. */
@@ -816,7 +867,11 @@ function Wizard({
                 onExclude={(e) => {
                   touched.current.add(e.id);
                   // An entry taken out of the cycle loses its stamp (§13 phase 5c).
-                  if (e.origin === 'catalog') setEntry(e.id, e.state === 'excluded' ? { state: 'pending' } : { state: 'excluded', paidOn: null });
+                  // A calendar entry filled from "In sospeso" gives the row back, open again (D39).
+                  if (e.origin === 'catalog' && e.debtId && e.state !== 'excluded') {
+                    setEntries((list) => list.map((x) => (x.id === e.id ? { ...emptied(x), state: 'excluded' } : x)));
+                    setTexts((t) => ({ ...t, [e.id]: '' }));
+                  } else if (e.origin === 'catalog') setEntry(e.id, e.state === 'excluded' ? { state: 'pending' } : { state: 'excluded', paidOn: null });
                   else removeEntry(e.id);
                 }}
                 onAdd={addEntry}
@@ -861,9 +916,11 @@ function Wizard({
                       month={month}
                       today={today}
                       entries={entries}
+                      slots={catalogSlots(entries, isEnvelope)}
                       accounts={accounts}
                       byId={byId}
                       onAdd={addFromDebt}
+                      onFill={fillFromDebt}
                       onRemove={removeDebt}
                     />
                   </>

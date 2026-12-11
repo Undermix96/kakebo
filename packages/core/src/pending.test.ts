@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { debtPaidOn, debtState, pendingForCycle, postponeIssue, postponeMonth, previousReview } from './pending.ts';
+import { catalogSlots, debtPaidOn, debtState, matchingSlot, pendingForCycle, postponeIssue, postponeMonth, previousReview } from './pending.ts';
+import { lastUsedAmounts } from './cycle.ts';
+import type { RecurringItem } from './types.ts';
 import type { CycleRecord, Debt } from './cycle-record.ts';
 import type { CycleEntry } from './types.ts';
 
@@ -202,5 +204,42 @@ describe('the calendar', () => {
     const src = { items: [], events: [], debts };
     expect(monthCalendar('2027-01', src).map((i) => [i.refId, i.date])).toEqual([['p', null]]);
     expect(monthCalendar('2026-11', src).map((i) => [i.refId, i.date])).toEqual([['d', '2026-11-20']]);
+  });
+});
+
+describe('filling a calendar entry (D39)', () => {
+  const slot = (over: Partial<CycleEntry> = {}) =>
+    entry({ id: 'cat', name: 'Tassa rifiuti', origin: 'catalog', recurringItemId: 'i1', amountCents: null, debtId: null, ...over });
+
+  it('offers only catalog expenses with no amount and no row of their own', () => {
+    const entries = [
+      slot(),
+      slot({ id: 'has-amount', amountCents: 100 }),
+      slot({ id: 'taken', debtId: 'd9' }),
+      slot({ id: 'out', state: 'excluded' }),
+      slot({ id: 'in-balance', state: 'included_in_balance' }),
+      slot({ id: 'inc', kind: 'income' }),
+      slot({ id: 'env' }),
+      entry({ id: 'spor', amountCents: null, debtId: null }),
+    ];
+    expect(catalogSlots(entries, (e) => e.id === 'env').map((e) => e.id)).toEqual(['cat']);
+  });
+
+  it('proposes the slot with the same name, ignoring case and spaces', () => {
+    const slots = [slot({ id: 'b', date: '2026-12-20' }), slot({ id: 'a', date: '2026-12-16' }), slot({ id: 'x', name: 'Luce' })];
+    expect(matchingSlot({ description: '  tassa   RIFIUTI ' }, slots)?.id).toBe('a');
+    expect(matchingSlot({ description: 'Gas' }, slots)).toBeUndefined();
+  });
+
+  it('a filled slot schedules the row, then pays it once its cycle is over', () => {
+    const filled = slot({ amountCents: 30000, debtId: 'd1' });
+    expect(debtState(debt(), [cycle('2026-12', '2027-01-10', [filled])], '2026-12-20')).toMatchObject({ status: 'scheduled', remainingCents: 0 });
+    expect(debtState(debt(), [cycle('2026-12', '2027-01-10', [filled])], '2027-01-11')).toMatchObject({ status: 'paid' });
+  });
+
+  it('the amount of a filled slot does not become the next proposal of a "last amount" item', () => {
+    const item = { id: 'i1', kind: 'expense', name: 'Tassa rifiuti', accountId: 'a', day: 16, schedule: { type: 'monthly' }, amountMode: 'last', amountCents: null } as unknown as RecurringItem;
+    expect(lastUsedAmounts([item], [slot({ amountCents: 30000, debtId: 'd1' })]).size).toBe(0);
+    expect(lastUsedAmounts([item], [slot({ amountCents: 30000 })]).get('i1')).toBe(30000);
   });
 });

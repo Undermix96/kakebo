@@ -117,6 +117,30 @@ function postponedInstallment(debt: Debt, cycles: Pick<CycleRecord, 'month' | 'e
   return e?.amountCents ?? null;
 }
 
+// ---------- filling a calendar entry (D39) ----------
+
+/**
+ * Entries of the calendar a row of "In sospeso" can fill instead of adding a second
+ * line for the same expense: catalog expenses still without an amount (e.g. a tax
+ * whose amount is known only a month before) and not filled by another row yet.
+ * Only pending ones: one already in the balance would pay the row at once, unseen.
+ */
+export function catalogSlots(entries: CycleEntry[], isEnvelope: (e: CycleEntry) => boolean = () => false): CycleEntry[] {
+  return entries.filter(
+    (e) => e.origin === 'catalog' && e.kind === 'expense' && e.amountCents == null && !e.debtId && e.state === 'pending' && !isEnvelope(e),
+  );
+}
+
+const sameName = (a: string, b: string) => {
+  const norm = (s: string) => s.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('it');
+  return norm(a) === norm(b);
+};
+
+/** The slot with the same name as the row (the first by day), proposed by default. */
+export function matchingSlot(debt: Pick<Debt, 'description'>, slots: CycleEntry[]): CycleEntry | undefined {
+  return slots.filter((e) => sameName(e.name, debt.description)).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))[0];
+}
+
 // ---------- postponing ----------
 
 export const POSTPONE_TARGETS = ['next', 'debts'] as const;
