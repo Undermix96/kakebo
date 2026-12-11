@@ -397,7 +397,7 @@ export function CycleResult({
         aria-labelledby="proiezione"
         className="box-border min-w-0 flex-[7_1_640px] border-l border-rule bg-page px-4 pt-6 pb-10 shadow-fold md:pt-10 md:pr-12 md:pb-14 md:pl-11"
       >
-        <Projection plan={plan} bare={bare} accounts={accounts} transfers={transfers} today={today} />
+        <Projection plan={plan} bare={bare} accounts={accounts} transfers={transfers} today={today} entries={entries} />
       </section>
     </div>
   );
@@ -409,12 +409,14 @@ function Projection({
   accounts,
   transfers,
   today,
+  entries,
 }: {
   plan: PlanResult;
   bare: PlanResult;
   accounts: AccountRecord[];
   transfers: ViewTransfer[];
   today: ISODate;
+  entries: CycleEntry[];
 }) {
   const [mode, setMode] = useState<'con' | 'senza'>('con');
   const [picked, setPicked] = useState<string>(accounts[0]?.id ?? 'total');
@@ -528,7 +530,7 @@ function Projection({
       <p className="mt-2.5 mb-0 hidden font-hand text-[21px] leading-[1.1] text-verm md:ml-[118px] md:block">{heatNote(view, accounts, mode)}</p>
 
       <div className="hidden md:block">
-        <Ledger plan={plan} accounts={accounts} transfers={transfers} />
+        <Ledger plan={plan} accounts={accounts} transfers={transfers} entries={entries} />
       </div>
     </>
   );
@@ -639,7 +641,7 @@ function PhoneAccount({
   );
 }
 
-function Ledger({ plan, accounts, transfers }: { plan: PlanResult; accounts: AccountRecord[]; transfers: ViewTransfer[] }) {
+function Ledger({ plan, accounts, transfers, entries = [] }: { plan: PlanResult; accounts: AccountRecord[]; transfers: ViewTransfer[]; entries?: CycleEntry[] }) {
   const cols = `52px minmax(0,1fr) repeat(${accounts.length}, 84px) 90px`;
   const name = (id: string) => accounts.find((a) => a.id === id)?.name ?? '';
   const stamped = (r: { fromAccountId: string; toAccountId: string; amountCents: number }) =>
