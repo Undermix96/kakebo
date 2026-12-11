@@ -97,6 +97,26 @@ describe('debtState, edge cases', () => {
     expect(debtState(debt(), [c], '2026-12-20').status).toBe('paid');
   });
 
+  it('reopens the row of an expense that was ignored, unless it was paid after all', () => {
+    const ignored = cycle('2026-12', '2027-01-10', [entry({ byTransfer: true, ignored: true })]);
+    expect(debtState(debt(), [ignored], '2027-01-20')).toMatchObject({ status: 'open', remainingCents: 30000 });
+    expect(pendingForCycle([debt()], [ignored], '2027-01', '2027-01-20')).toHaveLength(1);
+    const paid = cycle('2026-12', '2027-01-10', [entry({ byTransfer: true, ignored: true, paidOn: '2026-12-14' })]);
+    expect(debtState(debt(), [paid], '2027-01-20').status).toBe('paid');
+    // Marked later as already in the balance, or as a direct debit: it counts again.
+    for (const over of [{ byTransfer: true, state: 'included_in_balance' as const }, { byTransfer: false }]) {
+      const c = cycle('2026-12', '2027-01-10', [entry({ ...over, ignored: true })]);
+      expect(debtState(debt(), [c], '2027-01-20').status).toBe('paid');
+    }
+  });
+
+  it('proposes a postponed installment again after it was ignored', () => {
+    const nov = cycle('2026-11', '2026-12-10', [entry({ amountCents: 10000, state: 'excluded', postponedDebtId: 'd1' })]);
+    const dec = cycle('2026-12', '2027-01-10', [entry({ amountCents: 10000, byTransfer: true, ignored: true })]);
+    const [p] = pendingForCycle([debt({ kind: 'planned', fromMonth: '2026-12' })], [dec, nov], '2027-01', '2027-01-11');
+    expect(p).toMatchObject({ proposedCents: 10000 });
+  });
+
   it('does not settle a direct debit of a draft just because its month is over', () => {
     const c = { ...cycle('2026-12', '2027-01-10', [entry()]), status: 'draft' as const };
     expect(debtState(debt(), [c], '2027-02-01').status).toBe('scheduled');

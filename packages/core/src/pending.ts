@@ -48,6 +48,12 @@ export function linkPaidOn(e: CycleEntry, cycle: Pick<CycleRecord, 'endsOn' | 's
   return cycle.status === 'confirmed' && cycle.endsOn < today ? e.date : null;
 }
 
+/**
+ * A transfer ignored and never paid no longer holds its row, which is open again (D38).
+ * Same condition as in `CycleStore.deleteDebt`.
+ */
+const isDropped = (e: CycleEntry) => !!e.ignored && !!e.byTransfer && !e.paidOn && e.state === 'pending';
+
 export function debtState(debt: Debt, cycles: Pick<CycleRecord, 'month' | 'endsOn' | 'status' | 'entries'>[], today: ISODate): DebtState {
   const scheduled: DebtLink[] = [];
   const paid: DebtLink[] = [];
@@ -55,6 +61,7 @@ export function debtState(debt: Debt, cycles: Pick<CycleRecord, 'month' | 'endsO
     for (const e of c.entries) {
       if (e.debtId !== debt.id || e.state === 'excluded' || e.amountCents == null) continue;
       const paidOn = linkPaidOn(e, c, today);
+      if (isDropped(e)) continue;
       const link = { month: c.month, entryId: e.id, date: e.date, amountCents: e.amountCents, paidOn };
       (paidOn ? paid : scheduled).push(link);
     }
@@ -104,7 +111,7 @@ function postponedInstallment(debt: Debt, cycles: Pick<CycleRecord, 'month' | 'e
   const meant = debt.fromMonth;
   if (!meant) return null;
   // Once a cycle from that month on has taken the row, the postponement is dealt with.
-  if (cycles.some((c) => c.month >= meant && c.entries.some((x) => x.debtId === debt.id && x.state !== 'excluded'))) return null;
+  if (cycles.some((c) => c.month >= meant && c.entries.some((x) => x.debtId === debt.id && x.state !== 'excluded' && !isDropped(x)))) return null;
   const from = cycles.find((c) => addMonths(c.month, 1) === meant);
   const e = from?.entries.find((x) => x.debtId === debt.id && x.postponedDebtId === debt.id);
   return e?.amountCents ?? null;

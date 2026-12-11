@@ -145,6 +145,20 @@ describe('deleting a row', () => {
     expect(code(() => f.cycles.saveDraft(MONTH, { ...f.draft, entries: c.entries }, BY))).toBe('ok');
   });
 
+  it('is allowed once the only entry holding the row has been ignored', () => {
+    const f = fill();
+    const d = f.cycles.createDebt({ date: '2026-11-01', description: 'Dentista', amountCents: 30000 }, BY);
+    const e: CycleEntry = { id: 'sosp-1', name: 'Dentista', kind: 'expense', accountId: f.accounts[0]!.id, date: '2026-11-20', amountCents: 30000, state: 'pending', origin: 'sporadic', debtId: d.id, byTransfer: true };
+    f.cycles.saveDraft(MONTH, { ...f.draft, entries: [...f.draft.entries, e] }, BY);
+    expect(code(() => f.cycles.deleteDebt(d.id))).toBe('conflict');
+    f.cycles.setEntryIgnored(MONTH, 'sosp-1', true, BY);
+    // Paid after all (already in the balance): the row is held again.
+    f.cycles.saveDraft(MONTH, { ...f.draft, entries: [...f.draft.entries, { ...e, ignored: true, state: 'included_in_balance' }] }, BY);
+    expect(code(() => f.cycles.deleteDebt(d.id))).toBe('conflict');
+    f.cycles.saveDraft(MONTH, { ...f.draft, entries: [...f.draft.entries, { ...e, ignored: true }] }, BY);
+    expect(code(() => f.cycles.deleteDebt(d.id))).toBe('ok');
+  });
+
   it('refuses a row on an account that does not exist', () => {
     const f = fill();
     const d = { date: '2026-11-01', description: 'Dentista', amountCents: 100 };

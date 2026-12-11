@@ -225,3 +225,8 @@ Alternatives rejected: A new table for postponed entries: same shape as a debt. 
 Decision: Step 3 of a new cycle asks about the previous cycle's expenses paid by transfer and never stamped (made on a day / into the new cycle / among the debts / ignore, `cycle_entries.ignored`), and does not go on until each is decided. Its other pending expenses can be carried over (a missed debit). Both are done by postponing the old entry, so the old cycle shows what happened.
 Why: The owner's request; step 3 is where the cycle's entries are chosen.
 Alternatives rejected: A separate step 0: one more step for something often empty.
+
+## D38 — An ignored expense reopens its "In sospeso" row (2026-12-11)
+Decision: An entry brought in from "In sospeso" and then ignored at the next planning, never paid, no longer counts for its row: the row is open again, proposed in later cycles, and can be deleted. A stamp on the entry still counts as paid.
+Why: Owner's answer. Otherwise the row stayed "programmata" for good and was never proposed again.
+Alternatives rejected: Treating it as paid: nothing was paid. Leaving it scheduled: no way out but "Segna come saldato".

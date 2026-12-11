@@ -474,7 +474,14 @@ export class CycleStore {
     const used = this.db
       .select({ id: cycleEntries.id })
       .from(cycleEntries)
-      .where(and(eq(cycleEntries.debtId, id), sql`${cycleEntries.state} <> 'excluded'`))
+      // A transfer ignored and never paid does not hold the row (D38, `isDropped` in core).
+      .where(
+        and(
+          eq(cycleEntries.debtId, id),
+          sql`${cycleEntries.state} <> 'excluded'`,
+          sql`not (${cycleEntries.ignored} and ${cycleEntries.byTransfer} and ${cycleEntries.paidOn} is null and ${cycleEntries.state} = 'pending')`,
+        ),
+      )
       .get();
     if (used) throw new StoreError('conflict', 'è già in un ciclo: toglila prima dalla programmazione');
     // Entries that only remember the row (postponed to it, or taken out of their cycle) forget it:
