@@ -485,3 +485,67 @@ describe('fitLeftover', () => {
     expect(fitLeftover(steps, [mv('2026-11-09', 100), mv('2026-11-25', 700)])).toEqual([0, 700]);
   });
 });
+
+// D41: the leftover account holds only the leftover at any time.
+describe('planCycle: the leftover account holds only the leftover (D41)', () => {
+  // Invented numbers shaped like the mid-month update of 2026-12-17.
+  const mid = (over: Partial<PlanInput> = {}) =>
+    base({
+      accounts: [account('w', 1), account('u', 2), account('ing', 3, { receivesLeftover: true })],
+      balances: [
+        { accountId: 'w', amountCents: 9_000, asOf: '2026-11-10' },
+        { accountId: 'u', amountCents: 100_000, asOf: '2026-11-10' },
+        { accountId: 'ing', amountCents: 20_000, asOf: '2026-11-10' },
+      ],
+      entries: [
+        entry('u', '2026-11-13', -55_000), // u keeps 45 000 free for good
+        entry('ing', '2026-11-16', 120_000), // bonus arriving on ing
+        entry('w', '2026-11-18', -180_000), // w needs 171 000: more than u's free money and the bonus
+      ],
+      ...over,
+    });
+
+  it('takes the other accounts free money first, then sends ing\'s extra today and the rest the day it arrives', () => {
+    const plan = run(mid());
+    expect(plan.transfers.map(({ fromAccountId, toAccountId, amountCents, date }) => [fromAccountId, toAccountId, amountCents, date])).toEqual([
+      ['u', 'w', 45_000, '2026-11-10'],
+      ['ing', 'w', 6_000, '2026-11-10'],
+      ['ing', 'w', 120_000, '2026-11-16'],
+    ]);
+    // ing never holds more than what it has at the end.
+    const ing = plan.daily.filter((d) => d.date >= '2026-11-10').map((d) => d.balances.ing);
+    expect(new Set(ing)).toEqual(new Set([14_000]));
+    // Nothing left to move to ing.
+    expect(plan.leftover.suggestions).toEqual([]);
+  });
+
+  it('with rounding, installments are round and the cents stay on the leftover account', () => {
+    const plan = run(
+      mid({
+        balances: [
+          { accountId: 'w', amountCents: 9_000, asOf: '2026-11-10' },
+          { accountId: 'u', amountCents: 100_000, asOf: '2026-11-10' },
+          { accountId: 'ing', amountCents: 20_050, asOf: '2026-11-10' },
+        ],
+        options: { roundingCents: 1_000 },
+      }),
+    );
+    const fromIng = plan.transfers.filter((t) => t.fromAccountId === 'ing');
+    // The 50 cents stay on ing as part of what it keeps.
+    expect(fromIng.map((t) => [t.amountCents, t.date])).toEqual([
+      [6_000, '2026-11-10'],
+      [120_000, '2026-11-16'],
+    ]);
+    for (const t of fromIng.slice(0, -1)) expect(t.amountCents % 1_000).toBe(0);
+    expect(plan.accounts.find((a) => a.accountId === 'w')!.withTransfers.min.amountCents).toBeGreaterThanOrEqual(0);
+  });
+
+  it('changes nothing without a leftover account', () => {
+    const plan = run(mid({ accounts: [account('w', 1), account('u', 2), account('ing', 3)] }));
+    // The richest source at the time of need (ing, after the bonus) goes first, in one transfer.
+    expect(plan.transfers.map(({ fromAccountId, amountCents, date }) => [fromAccountId, amountCents, date])).toEqual([
+      ['u', 31_000, '2026-11-10'],
+      ['ing', 140_000, '2026-11-16'],
+    ]);
+  });
+});

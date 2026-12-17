@@ -142,3 +142,50 @@ describe('expenses paid by a transfer (property-based)', () => {
     );
   });
 });
+
+// D41: the leftover account holds only the leftover.
+describe('the leftover account (property-based, D41)', () => {
+  const withLeftover = arbInput.filter((i) => i.accounts.some((a) => a.receivesLeftover));
+
+  it('never sends later money that it already holds: what leaves it after a day arrives after that day', () => {
+    fc.assert(
+      fc.property(withLeftover, (raw) => {
+        // Exact cents: with rounding an installment may wait for a round figure.
+        const input = { ...raw, options: { ...raw.options, roundingCents: 0 } };
+        const plan = planCycle(input);
+        const l = input.accounts.find((a) => a.receivesLeftover)!.id;
+        const asOf = input.balances.find((b) => b.accountId === l)!.asOf;
+        for (let d = input.today; d < input.end; d = addDays(d, 1)) {
+          const out = plan.transfers
+            .filter((t) => t.kind === 'cover' && t.fromAccountId === l && t.date > d)
+            .reduce((s, t) => s + t.amountCents, 0);
+          if (out === 0) continue;
+          const inTransfers = plan.transfers.filter((t) => t.toAccountId === l && t.date > d).reduce((s, t) => s + t.amountCents, 0);
+          const incomes = input.entries
+            .filter((e) => e.accountId === l && e.kind === 'income' && e.state === 'pending' && e.amountCents != null)
+            .filter((e) => (e.date > asOf ? e.date : asOf) > d && e.date <= input.end)
+            .reduce((s, e) => s + e.amountCents!, 0);
+          if (out > inTransfers + incomes) throw new Error(`${l} sends ${out} after ${d} but receives ${inTransfers + incomes}`);
+        }
+      }),
+      { numRuns: 400 },
+    );
+  });
+
+  it('is never offered another account\'s leftover before it covers someone itself', () => {
+    fc.assert(
+      fc.property(withLeftover, (raw) => {
+        // Exact cents: rounding up a transfer can over-cover an account by a few cents,
+        // which then come back as leftover.
+        const input = { ...raw, options: { ...raw.options, roundingCents: 0 } };
+        const plan = planCycle(input);
+        const l = input.accounts.find((a) => a.receivesLeftover)!.id;
+        const lastOut = plan.transfers.filter((t) => t.kind === 'cover' && t.fromAccountId === l).at(-1)?.date;
+        if (!lastOut) return;
+        const early = plan.leftover.suggestions.find((s) => s.date <= lastOut);
+        if (early) throw new Error(`leftover of ${early.fromAccountId} offered on ${early.date}, ${l} covers until ${lastOut}`);
+      }),
+      { numRuns: 400 },
+    );
+  });
+});

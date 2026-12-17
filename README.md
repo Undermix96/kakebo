@@ -28,6 +28,7 @@ docker/          Dockerfile, compose.yaml, .env.example
 - **Ciclo**: va fino al 10 del mese successivo incluso. Le spese contano per data, le entrate per ciclo: lo stipendio del mese dopo non si conta mai.
 - **Saldi con data**: ciò che è datato prima del saldo si considera già compreso (si può smentire); il resto entra nella proiezione.
 - **Bonifici suggeriti**: copertura cronologica, con il minor numero di bonifici, senza mai lasciare la fonte scoperta per le sue spese future; ogni bonifico ha "dal" (primo giorno possibile) ed "entro" (il giorno prima della spesa). Margini per conto e arrotondamento configurabili.
+- **Il conto del resto tiene solo il resto**: è l'ultima fonte a cui attingere e, quando deve dare, manda subito la parte che ha in più e il resto il giorno in cui arriva (D41).
 - **Avvisi**: se il totale dei conti va sotto zero l'app lo dice, invece di proporre bonifici impossibili. Le voci senza importo vengono segnalate, mai inventate.
 - Importi sempre in centesimi interi, date come stringhe `AAAA-MM-GG`.
 

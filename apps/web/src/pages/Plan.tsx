@@ -34,7 +34,7 @@ import { useCatalog, useConfirmCycle, useCycles, useDebts, useReopenCycle, useSa
 import { PostponeButton } from '../ui/Postpone.tsx';
 import { PendingRows, PreviousMonth, pendingDay } from './plan/Carry.tsx';
 import { clearSearch, navigate, Link, useSearch } from '../router.tsx';
-import { AmountField, Button, ErrorNote, Hand, Loading, Seal, Segmented, cx, inputClass, readAmount } from '../ui/kit.tsx';
+import { AmountField, Button, ErrorNote, Hand, Loading, Seal, Segmented, cx, fieldClass, inputClass, readAmount } from '../ui/kit.tsx';
 import { Glyph } from '../ui/cycle.tsx';
 import { formatDay, formatDayWeek, money, monthName, weekdayShort, fromDay, toDay, theDay } from '../format.ts';
 import { CycleResult, type LeftoverChoice, type ViewTransfer } from './plan/Result.tsx';
@@ -462,6 +462,11 @@ function Wizard({
 
   // ---- entry editing ----
   const setEntry = (id: string, patch: Partial<CycleEntry>) => setEntries((list) => list.map((e) => (e.id === id ? { ...e, ...patch } : e)));
+  /** Changes the account of an entry for this cycle only (the catalog stays as it is). */
+  const setAccount = (id: string, accountId: string) => {
+    touched.current.add(id);
+    setEntry(id, { accountId });
+  };
   const setAmount = (id: string, text: string) => {
     setTexts((t) => ({ ...t, [id]: text }));
     const v = readAmount(text);
@@ -864,6 +869,7 @@ function Wizard({
                 spent={spent}
                 onAmount={setAmount}
                 onMove={moveEntry}
+                onAccount={setAccount}
                 onExclude={(e) => {
                   touched.current.add(e.id);
                   // An entry taken out of the cycle loses its stamp (§13 phase 5c).
@@ -1601,6 +1607,7 @@ function StepEntries({
   spent,
   onAmount,
   onMove,
+  onAccount,
   onExclude,
   onAdd,
   onByTransfer,
@@ -1624,6 +1631,8 @@ function StepEntries({
   spent: Map<string, number>;
   onAmount: (id: string, text: string) => void;
   onMove: (id: string, date: ISODate) => void;
+  /** Changes the account of an entry for this cycle only. */
+  onAccount: (id: string, accountId: string) => void;
   onExclude: (e: CycleEntry) => void;
   onAdd: (e: Omit<CycleEntry, 'id' | 'state'>) => void;
   onByTransfer: (id: string, on: boolean) => void;
@@ -1644,6 +1653,33 @@ function StepEntries({
     const was = item?.amountCents;
     const changed = e.origin === 'catalog' && was != null && e.amountCents != null && e.amountCents !== was;
     const envelope = envelopeStatus(e, spent);
+    // The account can change for this cycle only; not once a transfer was stamped as
+    // made from it, nor for a spend out of the envelope (its account does not count, D22).
+    const canMoveAccount = !excluded && !e.paidOn && !e.envelopeEntryId;
+    const usual = item && item.accountId !== e.accountId ? byId.get(item.accountId) : undefined;
+    const account = () =>
+      canMoveAccount ? (
+        <span className="flex min-w-0 items-center gap-1.5">
+          <Glyph account={a} />
+          <select
+            aria-label={`Conto di ${e.name}`}
+            value={e.accountId}
+            onChange={(ev) => onAccount(e.id, ev.target.value)}
+            className={cx(fieldClass, 'w-[130px] text-sm text-ink-2')}
+          >
+            {accounts.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.name}
+              </option>
+            ))}
+          </select>
+        </span>
+      ) : (
+        <span className="flex items-center gap-1.5">
+          <Glyph account={a} />
+          {a?.name}
+        </span>
+      );
     // Kept visible on an envelope still flagged from before, so the flag can be removed.
     const canTransfer = entryCanBeByTransfer(e) && (!item?.envelope || !!e.byTransfer);
     const tag = e.postponedDebtId
@@ -1708,14 +1744,14 @@ function StepEntries({
             </span>
           )}
           {item?.note && <Hand className="mt-0.5 block text-lg">{item.note}</Hand>}
-          <span className="mt-0.5 flex items-center gap-1.5 text-xs text-ink-2 md:hidden">
-            <Glyph account={a} />
-            {a?.name}
+          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-ink-2 md:hidden">
+            {account()}
+            {usual && <span>di solito {usual.name}</span>}
           </span>
         </span>
-        <span className="hidden items-center gap-[7px] text-sm text-ink-2 md:flex">
-          <Glyph account={a} />
-          {a?.name}
+        <span className="hidden flex-col items-start text-sm text-ink-2 md:flex">
+          {account()}
+          {usual && <span className="text-xs">di solito {usual.name}</span>}
         </span>
         <span className="flex flex-col items-end">
           <span

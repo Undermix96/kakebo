@@ -133,10 +133,12 @@ export const exampleCycle: GoldenFixture = {
     },
     totalEndCents: 5750,
     maxTransfers: 3,
+    // D41: blu's free money goes first; the leftover account (arancio) gives the rest
+    // and keeps the 5750 left at the end.
     transfers: [
       ['blu', 'viola', 61000],
-      ['blu', 'verde', 10000],
-      ['arancio', 'verde', 140000],
+      ['blu', 'verde', 15750],
+      ['arancio', 'verde', 134250],
     ],
   },
 };

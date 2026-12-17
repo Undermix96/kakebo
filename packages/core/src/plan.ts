@@ -199,9 +199,12 @@ function assertCents(n: number, what: string) {
  *    future balance) from the accounts that can spare money for good. The
  *    availability of a source S from day d is min(S's balance from d to the end) −
  *    margin, so a source is never left short for its own future expenses. The richest
- *    source goes first; the transfer is dated on the first day the source has the
- *    money, no later than `leadDays` before the need (or the same day as a fallback).
- *    A transfer between the same pair is grown instead of adding a new one.
+ *    source goes first, but the leftover account only after every other one (D41);
+ *    the transfer is dated on the first day the source has the money, no later than
+ *    `leadDays` before the need (or the same day as a fallback). A transfer between
+ *    the same pair is grown instead of adding a new one. From the leftover account
+ *    the money goes in installments instead (D41): it keeps only what it will still
+ *    have at the end, and every part above that leaves on the first day it is there.
  * 2. bridge: if D is still short today, borrow what other accounts hold up to this
  *    day; their later needs are handled when the loop gets there.
  * Whatever is still missing shows up as a warning. Transfers never exceed what the
@@ -295,6 +298,14 @@ export function planCycle(input: PlanInput): PlanResult {
     fixed: boolean;
   }
   const planned: Planned[] = [];
+  const leftoverAccount = accounts.find((a) => a.receivesLeftover)?.id ?? null;
+  /**
+   * Sources in order of preference for a 'cover': the leftover account last (D41), so
+   * the other accounts' free money goes where it is needed instead of to the leftover
+   * account and back. A 'bridge' takes the richest source as before.
+   */
+  const sourceGroups = (kind: 'cover' | 'bridge'): Id[][] =>
+    kind === 'cover' && leftoverAccount ? [ids.filter((id) => id !== leftoverAccount), [leftoverAccount]] : [ids];
 
   for (const t of input.fixedTransfers ?? []) {
     if (!margin.has(t.fromAccountId) || !margin.has(t.toAccountId) || t.fromAccountId === t.toAccountId)
@@ -344,18 +355,59 @@ export function planCycle(input: PlanInput): PlanResult {
       let best: Id | null = null;
       let bestAvail = 0;
       let x = 0;
-      for (const pass of rounding > 0 ? (allowExact ? [0, 1, 2] : [0, 1]) : [2]) {
-        for (const src of ids) {
-          if (src === dest) continue;
-          const a = avail(src, windowEnd);
-          const give = pass === 0 ? (a >= target ? target : 0) : pass === 1 ? Math.floor(a / rounding) * rounding : Math.min(target, a);
-          if (give > 0 && a > bestAvail) [best, bestAvail, x] = [src, a, give];
+      choose: for (const group of sourceGroups(kind))
+        for (const pass of rounding > 0 ? (allowExact ? [0, 1, 2] : [0, 1]) : [2]) {
+          for (const src of group) {
+            if (src === dest) continue;
+            const a = avail(src, windowEnd);
+            const give = pass === 0 ? (a >= target ? target : 0) : pass === 1 ? Math.floor(a / rounding) * rounding : Math.min(target, a);
+            if (give > 0 && a > bestAvail) [best, bestAvail, x] = [src, a, give];
+          }
+          if (best !== null) break choose;
         }
-        if (best !== null) break;
-      }
       if (best === null) break;
       const dueDate = dateAt(windowEnd);
       const coverIds = covers(dest, need, coverTo);
+
+      // D41: the leftover account keeps only what it will still have after this
+      // transfer (`keep`) and sends each part above that on the first day it holds it.
+      // Availability only grows with the day, so the parts only grow too; on
+      // `windowEnd` everything is sent. With rounding every part but the last is
+      // rounded down, so the last one makes the total exact.
+      if (best === leftoverAccount && kind === 'cover') {
+        const src = best;
+        const keep = avail(src, windowEnd) - x;
+        const parts: [number, Cents][] = [];
+        let given = 0;
+        for (let d = todayIdx; d <= windowEnd && given < x; d++) {
+          let upTo = Math.min(x, Math.max(0, avail(src, d) - keep));
+          if (rounding > 0 && upTo < x) upTo = Math.floor(upTo / rounding) * rounding;
+          if (upTo > given) parts.push([d, upTo - given]), (given = upTo);
+        }
+        for (const [d, part] of parts) {
+          const same = planned.find((t) => !t.fixed && t.fromAccountId === src && t.toAccountId === dest && idx(t.date) === d);
+          if (same) {
+            same.amountCents += part;
+            same.dueDate = minDate(same.dueDate, dueDate);
+            same.coversEntryIds = [...new Set([...same.coversEntryIds, ...coverIds])];
+          } else
+            planned.push({
+              fromAccountId: src,
+              toAccountId: dest,
+              amountCents: part,
+              date: dateAt(d),
+              dueDate,
+              needDate: dateAt(need),
+              coversEntryIds: coverIds,
+              kind,
+              fixed: false,
+            });
+          shift(src, d, -part);
+          shift(dest, d, part);
+        }
+        amount -= x;
+        continue;
+      }
 
       const existing = planned.find(
         (t) =>
@@ -412,7 +464,6 @@ export function planCycle(input: PlanInput): PlanResult {
   // What a source can move from day d without going below its margin until the end:
   // it only grows with d. The surplus goes in (at most) two installments: what is
   // already free today, and the rest on the day it becomes free.
-  const leftoverAccount = accounts.find((a) => a.receivesLeftover)?.id ?? null;
   const leftoverSuggestions: LeftoverSuggestion[] = [];
   const availability: Record<Id, LeftoverStep[]> = {};
   // Rounded down: an optional move is never worth cents, they stay where they are.
