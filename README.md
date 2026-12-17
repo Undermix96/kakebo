@@ -4,7 +4,7 @@ Programmazione mensile delle finanze di casa, ispirata al *kakebo* giapponese (�
 
 Ogni mese, intorno al 10, si inseriscono i saldi dei conti correnti; l'app proietta entrate e uscite fino al 10 del mese successivo e suggerisce **quali bonifici fare tra i conti, e entro quando**, perché nessun conto vada in rosso. Quello che avanza va sul conto di tutti i giorni.
 
-Web app ora, app native iOS/Android più avanti. Self-hosted (Docker) dietro Cloudflare Tunnel + Cloudflare Access: **l'app non ha un login proprio**.
+Web app ora, app native iOS/Android più avanti. Self-hosted (Docker) dietro Cloudflare Tunnel + Cloudflare Access: **l'app non ha un login proprio e non fa autenticazione** (dalla LAN si usa direttamente).
 
 > Il repository è pubblico: non contiene dati reali né segreti. I dati veri vivono solo nel database del container e in `private/` (ignorata da git).
 
@@ -13,7 +13,7 @@ Web app ora, app native iOS/Android più avanti. Self-hosted (Docker) dietro Clo
 ```
 packages/core/   motore di calcolo, tipi e schemi Zod condivisi (TypeScript puro, Vitest)
 packages/db/     SQLite + Drizzle: schema, migrazioni, catalogo, backup notturno
-apps/api/        Hono su Node: API REST, verifica del JWT di Cloudflare Access, serve il web
+apps/api/        Hono su Node: API REST, serve il web
 apps/web/        React + Vite + TanStack Query + Tailwind (design "Il quaderno")
 tools/import-xlsx/  import dello storico dal vecchio Excel (legge e scrive solo in private/)
 docker/          Dockerfile, compose.yaml, .env.example
@@ -35,7 +35,7 @@ I test (Vitest + fast-check) controllano un ciclo d'esempio con dati inventati e
 
 ## Dati e catalogo
 
-Il database è SQLite (WAL) con Drizzle ORM (`better-sqlite3`), in `DATA_DIR/kakebo.db`; le migrazioni (`packages/db/migrations`, generate con `pnpm --filter @kakebo/db generate`) partono all'avvio. Ogni modifica registra chi l'ha fatta (identità di Access).
+Il database è SQLite (WAL) con Drizzle ORM (`better-sqlite3`), in `DATA_DIR/kakebo.db`; le migrazioni (`packages/db/migrations`, generate con `pnpm --filter @kakebo/db generate`) partono all'avvio. Ogni modifica registra chi l'ha fatta, solo come etichetta: l'email che Cloudflare Access aggiunge passando dal tunnel, oppure `anonimo` dalla LAN (D40).
 
 API (tutte sotto `/api`, JSON, 422 con un messaggio in italiano se i dati non vanno):
 
@@ -88,12 +88,12 @@ pnpm install
 ```
 
 ```bash
-DEV_FAKE_IDENTITY=dev@example.com pnpm dev
+pnpm dev
 ```
 
 `pnpm install` attiva anche l'hook di pre-commit (`.githooks/pre-commit`): blocca il commit se in stage ci sono file privati (`private/`, `HANDOFF.md`, Excel, `.env`) o se [gitleaks](https://github.com/gitleaks/gitleaks) trova segreti. Serve gitleaks installato (`winget install Gitleaks.Gitleaks` o `brew install gitleaks`).
 
-Il web gira su http://localhost:5173 e fa da proxy per `/api` verso l'API su `:8080`. `DEV_FAKE_IDENTITY` sostituisce Cloudflare Access **solo in sviluppo**: con `NODE_ENV=production` il server si rifiuta di partire.
+Il web gira su http://localhost:5173 e fa da proxy per `/api` verso l'API su `:8080`.
 
 ```bash
 pnpm typecheck && pnpm test && pnpm build
@@ -101,9 +101,10 @@ pnpm typecheck && pnpm test && pnpm build
 
 ## Sicurezza
 
-- Ogni richiesta (tranne `/healthz`) deve portare un JWT di Cloudflare Access valido (`Cf-Access-Jwt-Assertion` o cookie `CF_Authorization`): firma con le chiavi del team, `iss`, `aud` (web o app native), scadenza. Altrimenti **403**.
-- Browser (`kakebo.undermix.it`): applicazione Access con policy sulle email. App native (`kakebo-api.undermix.it`, più avanti): applicazione Access con *Service Auth* (un service token per dispositivo).
-- Container: utente non root, filesystem in sola lettura, unico volume scrivibile `/data`, una sola porta esposta in LAN verso `cloudflared`.
+- **L'app non verifica nessuna identità** (D40): chi raggiunge la porta del container legge e modifica tutto. La porta va esposta solo in LAN (`KAKEBO_BIND`) e mai su internet.
+- Da internet protegge solo Cloudflare Access: browser (`kakebo.undermix.it`) con policy sulle email; app native (`kakebo-api.undermix.it`, più avanti) con *Service Auth* (un service token per dispositivo). Se l'applicazione Access viene tolta o configurata male, i dati sono esposti. Come difesa in più, `cloudflared` può verificare lui stesso il token di Access prima di inoltrare (impostazione dell'origine del tunnel).
+- L'email nell'header `Cf-Access-Authenticated-User-Email` serve solo a registrare chi ha fatto una modifica (`anonimo` dalla LAN); non è verificata.
+- Container: utente non root, filesystem in sola lettura, unico volume scrivibile `/data`, una sola porta esposta in LAN.
 - Header di sicurezza e CSP restrittiva. Scansione dei segreti (gitleaks) prima di ogni commit e in CI; dipendenze aggiornate con Dependabot.
 
 ## Deploy
@@ -118,7 +119,7 @@ docker compose up -d
 
 Con **Portainer** non serve il file `.env`: le stesse variabili (vedi `docker/.env.example`) vanno nella sezione *Environment variables* dello stack.
 
-L'app è pubblicata su `kakebo.undermix.it`. `cloudflared` gira altrove nella LAN: nel tunnel l'hostname punta a `http://<IP-LAN-dell-host-Docker>:8080` (porta e interfaccia configurabili con `KAKEBO_PORT` e `KAKEBO_BIND`). Anche dalla LAN ogni richiesta, tranne `/healthz`, richiede il JWT di Access.
+L'app è pubblicata su `kakebo.undermix.it`. `cloudflared` gira altrove nella LAN: nel tunnel l'hostname punta a `http://<IP-LAN-dell-host-Docker>:8080` (porta e interfaccia configurabili con `KAKEBO_PORT` e `KAKEBO_BIND`). Dalla LAN l'app si apre direttamente su `http://<IP-LAN-dell-host-Docker>:8080`, senza passare dal tunnel.
 
 ### Backup
 

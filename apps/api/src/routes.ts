@@ -22,7 +22,7 @@ import {
   settingsPatchSchema,
 } from '@kakebo/core';
 import type { CatalogStore, CycleStore } from '@kakebo/db';
-import type { AccessEnv } from './access.ts';
+import type { IdentityEnv } from './identity.ts';
 
 /** JSON body validation; errors become 422 with the first message in Italian. */
 const body = <T extends ZodType>(schema: T) =>
@@ -45,7 +45,7 @@ const entryParam = zValidator('param', z.object({ month: yearMonth, id: z.string
 /** The REST API under /api. Chained so that the Hono client can infer its types. */
 export function apiRoutes(store: CatalogStore, cycles: CycleStore) {
   return (
-    new Hono<AccessEnv>()
+    new Hono<IdentityEnv>()
       .get('/me', (c) => c.json(c.get('identity')))
 
       // Everything the Catalogo and Impostazioni pages need, in one call.

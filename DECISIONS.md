@@ -32,6 +32,7 @@ Decision: The API verifies the Access JWT (`Cf-Access-Jwt-Assertion`) on every r
 Why: Defense in depth against tunnel or Access misconfiguration.
 Alternatives rejected: not recorded.
 Source: H §2, §9.
+Superseded by D40.
 
 ## D5 — Stack: TypeScript monorepo (2026-11-09)
 Decision: TypeScript everywhere ("option A") in a pnpm workspaces monorepo. API on Hono and Node (current active LTS). SQLite in WAL mode with Drizzle ORM (better-sqlite3). Web on React + Vite + TanStack Query + Tailwind, with the UI from a Claude Design project. Mobile later with Expo / React Native, reusing `packages/core` and the typed Hono client.
@@ -71,7 +72,7 @@ Source: H §2, §9.
 
 ## D11 — cloudflared reaches the container over the LAN (2026-11-10)
 Decision: `cloudflared` runs on another machine in the LAN and shares no Docker network with the app. The container publishes one port in the LAN (`KAKEBO_BIND`/`KAKEBO_PORT`, default `0.0.0.0:8080`). Recommended: bind to the LAN IP and firewall the port to the `cloudflared` machine.
-Why: That is how the existing tunnel is organized. The LAN port does not bypass authentication, since everything except `/healthz` requires the JWT (D4).
+Why: That is how the existing tunnel is organized. Since D40 the LAN port gives full access without authentication: firewalling it is now the only protection on the LAN.
 Alternatives rejected: No published port on a shared Docker network: not possible with this setup.
 Source: H §2, §9.
 
@@ -236,3 +237,9 @@ Decision: At step 3, a row of kind `planned` can fill an expense of the cycle th
 Why: Owner's choice (option B). No schema change: `cycle_entries.debt_id` already allows a catalog entry, and the state of the row keeps coming from the cycles (D36).
 Known limits: postponing an unstamped expense of the previous month adds a line of its own even when a matching empty entry exists (untick it and pick the entry); an item that once got an amount typed in the calendar is no longer offered.
 Alternatives rejected: Linking the row to a catalog item once, in the "In sospeso" page: a new column and a migration for the same result. Leaving it to the owner (delete the row, type the amount): the reminder is lost.
+
+## D40 — No authentication in the app; access from the LAN (2026-12-17)
+Decision: The API no longer verifies the Cloudflare Access JWT (supersedes D4). Every request is served, from the tunnel or straight from the LAN on the published port (`http://<docker-host>:8080`). Cloudflare Access at the edge still protects `kakebo.undermix.it` from the internet. Who made a change is only a label in `created_by`/`updated_by`: the email in `Cf-Access-Authenticated-User-Email` when the tunnel adds it, otherwise `anonimo`. That header is not verified and never decides access. `CF_ACCESS_*` and `DEV_FAKE_IDENTITY` are gone.
+Why: The owner must use the production app from the LAN without going through the tunnel, and chose to drop the check entirely (2026-12-17).
+Risks accepted: anyone who reaches the port (any device on the LAN, or the internet if the Access application is removed or misconfigured) can read and change all data. Also not covered: a web page opened in a browser on the LAN can send requests to the port (CSRF on routes without a JSON body, DNS rebinding with no Host check); left open, to be decided by the owner. Mitigation left to the network: bind the port to the LAN (`KAKEBO_BIND`), keep the Access application on the hostname; cloudflared can also validate the Access token itself before proxying (tunnel origin setting).
+Alternatives rejected: Trusting only the LAN (requests from LAN addresses without the tunnel's headers, JWT still checked for the tunnel): proposed and recommended, the owner chose the simpler option. A login in the app: against D2.

@@ -1,17 +1,16 @@
 import { Hono } from 'hono';
 import { secureHeaders } from 'hono/secure-headers';
 import { serveStatic } from '@hono/node-server/serve-static';
-import type { JWTVerifyGetKey } from 'jose';
 import { ZodError } from 'zod';
 import { StoreError, type CatalogStore, type CycleStore } from '@kakebo/db';
-import { cloudflareAccess, fakeIdentity, type AccessEnv } from './access.ts';
+import { identityLabel, type IdentityEnv } from './identity.ts';
 import type { Config } from './config.ts';
 import { apiRoutes } from './routes.ts';
 
 const STATUS = { not_found: 404, conflict: 409, invalid: 422 } as const;
 
-export function createApp(config: Config, deps: { store: CatalogStore; cycles: CycleStore; jwks?: JWTVerifyGetKey }) {
-  const app = new Hono<AccessEnv>();
+export function createApp(config: Config, deps: { store: CatalogStore; cycles: CycleStore }) {
+  const app = new Hono<IdentityEnv>();
 
   app.use(
     '*',
@@ -31,15 +30,12 @@ export function createApp(config: Config, deps: { store: CatalogStore; cycles: C
     }),
   );
 
-  // Liveness probe for the container healthcheck: no data, no auth.
+  // Liveness probe for the container healthcheck.
   app.get('/healthz', (c) => c.text('ok'));
 
-  // Everything else requires a verified identity.
-  if (config.access) {
-    app.use('*', cloudflareAccess({ ...config.access, ...(deps.jwks ? { jwks: deps.jwks } : {}) }));
-  } else if (config.devFakeIdentity) {
-    app.use('*', fakeIdentity(config.devFakeIdentity));
-  }
+  // No authentication in the app (D40, supersedes D4): anyone who reaches the port
+  // can read and change everything. Only a label of who made a change.
+  app.use('*', identityLabel());
 
   const typed = app.route('/api', apiRoutes(deps.store, deps.cycles));
   app.all('/api/*', (c) => c.json({ error: 'not found' }, 404));

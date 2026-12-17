@@ -10,8 +10,6 @@ const config: Config = {
   staticDir: null,
   dataDir: './data',
   migrationsDir: null,
-  access: null,
-  devFakeIdentity: 'dev@example.com',
 };
 
 function setup() {
@@ -21,7 +19,7 @@ function setup() {
   const json = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>
     app.request(path, {
       method,
-      headers: { 'content-type': 'application/json', ...headers },
+      headers: { 'content-type': 'application/json', 'cf-access-authenticated-user-email': 'dev@example.com', ...headers },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     }) as Promise<Omit<Response, 'json'> & { json(): Promise<any> }>;
   return { app, sqlite, json, client: testClient(app) };

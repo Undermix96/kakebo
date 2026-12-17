@@ -5,7 +5,7 @@ import type { AccountColor, AccountShape, Schedule } from '@kakebo/core';
 /**
  * kakebo database. Money is INTEGER cents, days are TEXT 'YYYY-MM-DD' (Europe/Rome),
  * timestamps are TEXT ISO-8601 UTC. Every editable row records who changed it
- * (the Cloudflare Access identity).
+ * (a label: the Cloudflare Access email, or "anonimo"; D40).
  */
 
 const now = sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`;

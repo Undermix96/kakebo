@@ -76,7 +76,7 @@ function isUniqueViolation(err: unknown, index: string): boolean {
   return err instanceof Error && /UNIQUE constraint failed/.test(err.message) && err.message.includes(index);
 }
 
-/** Accounts, catalog items and settings. `by` is the Access identity of who makes the change. */
+/** Accounts, catalog items and settings. `by` labels who makes the change (D40). */
 export class CatalogStore {
   constructor(private readonly db: Db) {}
 

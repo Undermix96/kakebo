@@ -22,7 +22,7 @@ import type {
   Settings,
 } from '@kakebo/core';
 
-/** Typed client of our own API (same origin: Cloudflare Access sends its cookie). */
+/** Typed client of our own API (same origin). */
 export const client = hc<App>('/', { init: { credentials: 'same-origin' } });
 
 /** Error with the server's message (already in Italian). */
@@ -62,7 +62,7 @@ void _check;
 
 export const meQuery = () => ({
   queryKey: ['me'],
-  queryFn: () => unwrap<{ id: string; kind: 'user' | 'service' | 'dev' }>(client.api.me.$get()),
+  queryFn: () => unwrap<{ id: string; kind: 'access' | 'anonymous' }>(client.api.me.$get()),
 });
 
 export function useCatalog() {

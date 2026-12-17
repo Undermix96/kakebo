@@ -1,9 +1,10 @@
 # kakebo in the homelab.
 # cloudflared runs elsewhere on the LAN and reaches the container through a published port:
 # in the tunnel config point kakebo.undermix.it to http://<docker-host-lan-ip>:8080
-# Every request except /healthz still requires a valid Cloudflare Access JWT (403 otherwise),
-# so the LAN port does not bypass authentication.
-# Configuration comes from variables interpolated into `environment:` below:
+# The app does no authentication (D40): the LAN port gives full access, also for using the
+# app from home at http://<docker-host-lan-ip>:8080. Keep it on the LAN only (KAKEBO_BIND);
+# from the internet only the Cloudflare Access application on the hostname protects it.
+# Optional variables (image tag, LAN bind address and port) are interpolated below:
 # - Portainer: set them in the stack's "Environment variables" section;
 # - docker compose CLI: copy .env.example to .env in this folder and fill it in.
 # See .env.example for the meaning of each variable.
@@ -25,11 +26,6 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    environment:
-      CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN}
-      CF_ACCESS_AUD_WEB: ${CF_ACCESS_AUD_WEB}
-      # Native apps (kakebo-api.undermix.it, Service Auth): empty until phase 6
-      CF_ACCESS_AUD_API: ${CF_ACCESS_AUD_API:-}
 
 volumes:
   kakebo-data:
