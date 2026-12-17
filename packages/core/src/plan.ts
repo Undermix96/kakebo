@@ -205,6 +205,8 @@ function assertCents(n: number, what: string) {
  *    the same pair is grown instead of adding a new one. From the leftover account
  *    the money goes in installments instead (D41): it keeps only what it will still
  *    have at the end, and every part above that leaves on the first day it is there.
+ *    It gives at once only what D cannot wait for until its next income (D43); the
+ *    later needs are covered when the loop reaches them.
  * 2. bridge: if D is still short today, borrow what other accounts hold up to this
  *    day; their later needs are handled when the loop gets there.
  * Whatever is still missing shows up as a warning. Transfers never exceed what the
@@ -376,7 +378,23 @@ export function planCycle(input: PlanInput): PlanResult {
       // rounded down, so the last one makes the total exact.
       if (best === leftoverAccount && kind === 'cover') {
         const src = best;
-        const keep = avail(src, windowEnd) - x;
+        // Only what `dest` cannot wait for: the money the leftover account gets later
+        // (from the first day its availability grows, `leadDays` before a need) covers
+        // the later needs, when the daily loop gets to them. Otherwise it would empty
+        // itself now for needs its next income covers anyway.
+        const now = avail(src, windowEnd);
+        let grows = days;
+        for (let g = windowEnd + 1; g < days; g++)
+          if (avail(src, g) > now) {
+            grows = g;
+            break;
+          }
+        const s = series(dest);
+        let cannotWait = 0;
+        for (let j = need; j < Math.min(days, grows + lead); j++) cannotWait = Math.max(cannotWait, m(dest) - s[j]!);
+        x = Math.min(x, roundUp(cannotWait, rounding));
+        if (x <= 0) break;
+        const keep = now - x;
         const parts: [number, Cents][] = [];
         let given = 0;
         for (let d = todayIdx; d <= windowEnd && given < x; d++) {

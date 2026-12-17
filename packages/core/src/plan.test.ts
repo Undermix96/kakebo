@@ -540,6 +540,51 @@ describe('planCycle: the leftover account holds only the leftover (D41)', () => 
     expect(plan.accounts.find((a) => a.accountId === 'w')!.withTransfers.min.amountCents).toBeGreaterThanOrEqual(0);
   });
 
+  // Invented numbers shaped like the mid-month update of 2026-12-17, second try: the
+  // other account covers the early need, the leftover account's bonus the late one.
+  it('does not empty the leftover account for needs its next income covers anyway', () => {
+    const plan = run(
+      base({
+        accounts: [account('w', 1), account('u', 2), account('ing', 3, { receivesLeftover: true })],
+        balances: [
+          { accountId: 'w', amountCents: 9_000, asOf: '2026-11-10' },
+          { accountId: 'u', amountCents: 95_000, asOf: '2026-11-10' },
+          { accountId: 'ing', amountCents: 20_000, asOf: '2026-11-10' },
+        ],
+        entries: [
+          entry('w', '2026-11-20', -54_000), // early need: u's money is enough
+          entry('ing', '2026-11-23', 120_000), // bonus on ing
+          entry('w', '2026-11-30', -180_000), // late need, after the bonus
+        ],
+      }),
+    );
+    expect(plan.transfers.map(({ fromAccountId, toAccountId, amountCents, date }) => [fromAccountId, toAccountId, amountCents, date])).toEqual([
+      ['u', 'w', 95_000, '2026-11-10'],
+      ['ing', 'w', 10_000, '2026-11-10'],
+      ['ing', 'w', 120_000, '2026-11-23'],
+    ]);
+    const ing = plan.daily.filter((d) => d.date >= '2026-11-10').map((d) => d.balances.ing);
+    expect(new Set(ing)).toEqual(new Set([10_000]));
+  });
+
+  it('still gives at once what the destination cannot wait for', () => {
+    const plan = run(
+      base({
+        accounts: [account('w', 1), account('ing', 2, { receivesLeftover: true })],
+        balances: [
+          { accountId: 'w', amountCents: 0, asOf: '2026-11-10' },
+          { accountId: 'ing', amountCents: 20_000, asOf: '2026-11-10' },
+        ],
+        entries: [entry('w', '2026-11-15', -15_000), entry('ing', '2026-11-23', 120_000), entry('w', '2026-11-30', -100_000)],
+      }),
+    );
+    expect(plan.transfers.map(({ fromAccountId, amountCents, date }) => [fromAccountId, amountCents, date])).toEqual([
+      ['ing', 15_000, '2026-11-10'],
+      ['ing', 100_000, '2026-11-23'],
+    ]);
+    expect(plan.warnings).toEqual([]);
+  });
+
   it('changes nothing without a leftover account', () => {
     const plan = run(mid({ accounts: [account('w', 1), account('u', 2), account('ing', 3)] }));
     // The richest source at the time of need (ing, after the bonus) goes first, in one transfer.
