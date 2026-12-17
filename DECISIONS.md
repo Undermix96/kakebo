@@ -26,6 +26,7 @@ Decision: Native apps use Cloudflare Access Service Auth, with one revocable ser
 Why: The owner's choice; a token per device can be revoked.
 Alternatives rejected: An API key managed in-house: rejected by the owner.
 Source: H §2, §9.
+Superseded by D44 (no native apps).
 
 ## D4 — The API always verifies the Access JWT (2026-11-09)
 Decision: The API verifies the Access JWT (`Cf-Access-Jwt-Assertion`) on every request except `/healthz`, and answers 403 without a valid one.
@@ -38,6 +39,7 @@ Superseded by D40.
 Decision: TypeScript everywhere ("option A") in a pnpm workspaces monorepo. API on Hono and Node (current active LTS). SQLite in WAL mode with Drizzle ORM (better-sqlite3). Web on React + Vite + TanStack Query + Tailwind, with the UI from a Claude Design project. Mobile later with Expo / React Native, reusing `packages/core` and the typed Hono client.
 Why: Two users: SQLite is enough. Mobile reuses `packages/core` and the typed Hono client.
 Alternatives rejected: not recorded.
+The mobile part is superseded by D44 (no native apps); the rest stands.
 Source: H §2.
 
 ## D6 — Public repository with no real data, MIT licence (2026-11-10)
@@ -69,6 +71,7 @@ Decision: Web on `kakebo.undermix.it`. Native-app API (phase 6) on `kakebo-api.u
 Why: Cloudflare's Universal SSL certificate covers only `*.undermix.it`, so a second-level subdomain would not get a certificate.
 Alternatives rejected: `api.kakebo.undermix.it`: not covered by Universal SSL.
 Source: H §2, §9.
+The `kakebo-api.undermix.it` part is superseded by D44 (no native apps); the web hostname stands.
 
 ## D11 — cloudflared reaches the container over the LAN (2026-11-10)
 Decision: `cloudflared` runs on another machine in the LAN and shares no Docker network with the app. The container publishes one port in the LAN (`KAKEBO_BIND`/`KAKEBO_PORT`, default `0.0.0.0:8080`). Recommended: bind to the LAN IP and firewall the port to the `cloudflared` machine.
@@ -259,3 +262,9 @@ Decision: Refines D41. When the leftover account covers an account, it gives at 
 Why: On the owner's data (2026-12-17, build `2026.12.17-b21`) an expense moved to the main expenses account on the 20th made the engine cover that account's whole need for the cycle on that day: another account gave all it had and ING gave all it held before its bonus, so ING stayed nearly empty until the bonus although the account needed nothing more until after it.
 Known limits: when the cycle is short of cash overall, a deferred later need no longer reserves the leftover account's money, so the shortfall can land on another account or be split in two (same total, still warned). 'Bridge' loans from the leftover account are unchanged and can still hold money that leaves later, as before.
 Alternatives rejected: Rescheduling every transfer out of the leftover account after the greedy pass: more code for the same result on the cases seen. Covering the whole need at once from the leftover account (D41 alone): empties it.
+
+## D44 — No native apps (2026-12-17)
+Decision: The native iOS/Android apps (phase 6: Expo, QR pairing, Access Service Auth on `kakebo-api.undermix.it`) are dropped. kakebo stays a web app only; on the phone it is used in the browser.
+Why: The owner's choice (2026-12-17). The web app already works on the phone, and dropping the apps also drops the Service Auth application, the second hostname and the Apple developer account.
+Alternatives rejected: Keeping phase 6 for later: the owner does not want it any more.
+Supersedes D3, the mobile part of D5 and the `kakebo-api` hostname of D10.

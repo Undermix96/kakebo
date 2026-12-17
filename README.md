@@ -4,7 +4,7 @@ Programmazione mensile delle finanze di casa, ispirata al *kakebo* giapponese (�
 
 Ogni mese, intorno al 10, si inseriscono i saldi dei conti correnti; l'app proietta entrate e uscite fino al 10 del mese successivo e suggerisce **quali bonifici fare tra i conti, e entro quando**, perché nessun conto vada in rosso. Quello che avanza va sul conto di tutti i giorni.
 
-Web app ora, app native iOS/Android più avanti. Self-hosted (Docker) dietro Cloudflare Tunnel + Cloudflare Access: **l'app non ha un login proprio e non fa autenticazione** (dalla LAN si usa direttamente).
+Web app (anche sul telefono, dal browser; niente app native, D44). Self-hosted (Docker) dietro Cloudflare Tunnel + Cloudflare Access: **l'app non ha un login proprio e non fa autenticazione** (dalla LAN si usa direttamente).
 
 > Il repository è pubblico: non contiene dati reali né segreti. I dati veri vivono solo nel database del container e in `private/` (ignorata da git).
 
@@ -23,7 +23,7 @@ docker/          Dockerfile, compose.yaml, .env.example
 
 ## Il motore di calcolo
 
-`packages/core` è codice puro, senza I/O, usato da API, web e (poi) app native.
+`packages/core` è codice puro, senza I/O, usato da API e web.
 
 - **Ciclo**: va fino al 10 del mese successivo incluso. Le spese contano per data, le entrate per ciclo: lo stipendio del mese dopo non si conta mai.
 - **Saldi con data**: ciò che è datato prima del saldo si considera già compreso (si può smentire); il resto entra nella proiezione.
@@ -103,7 +103,7 @@ pnpm typecheck && pnpm test && pnpm build
 ## Sicurezza
 
 - **L'app non verifica nessuna identità** (D40): chi raggiunge la porta del container legge e modifica tutto. La porta va esposta solo in LAN (`KAKEBO_BIND`) e mai su internet.
-- Da internet protegge solo Cloudflare Access: browser (`kakebo.undermix.it`) con policy sulle email; app native (`kakebo-api.undermix.it`, più avanti) con *Service Auth* (un service token per dispositivo). Se l'applicazione Access viene tolta o configurata male, i dati sono esposti. Come difesa in più, `cloudflared` può verificare lui stesso il token di Access prima di inoltrare (impostazione dell'origine del tunnel).
+- Da internet protegge solo Cloudflare Access: `kakebo.undermix.it` con policy sulle email. Se l'applicazione Access viene tolta o configurata male, i dati sono esposti. Come difesa in più, `cloudflared` può verificare lui stesso il token di Access prima di inoltrare (impostazione dell'origine del tunnel).
 - L'email nell'header `Cf-Access-Authenticated-User-Email` serve solo a registrare chi ha fatto una modifica (`anonimo` dalla LAN); non è verificata.
 - Container: utente non root, filesystem in sola lettura, unico volume scrivibile `/data`, una sola porta esposta in LAN.
 - Header di sicurezza e CSP restrittiva. Scansione dei segreti (gitleaks) prima di ogni commit e in CI; dipendenze aggiornate con Dependabot.
